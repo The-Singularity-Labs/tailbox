@@ -494,11 +494,20 @@ function openPendingAuthWindow(): void {
       return;
     }
     const win = window.open('', 'tailbox-auth');
-    if (win) {
-      win.document.title = 'Tailbox Sign In';
-      win.document.body.innerHTML =
-        '<div style="font-family:-apple-system,system-ui,sans-serif;background:#FAF9F5;color:#1F1E1D;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;"><div><h2 style="margin:0 0 8px;">Opening Tailscale login...</h2><p style="margin:0;color:#5C5852;">One moment while Tailbox prepares your secure sign-in link.</p></div></div>';
-      pendingAuthWindow = win;
+    if (!win) return;
+    pendingAuthWindow = win;
+    try {
+      win.document.open();
+      win.document.write(
+        '<!doctype html><html><head><meta charset="utf-8"><title>Tailbox Sign In</title></head>' +
+          '<body style="font-family:-apple-system,system-ui,sans-serif;background:#FAF9F5;color:#1F1E1D;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">' +
+          '<div><h2 style="margin:0 0 8px;">Opening Tailscale login...</h2>' +
+          '<p style="margin:0;color:#5C5852;">One moment while Tailbox prepares your secure sign-in link.</p></div>' +
+          '</body></html>',
+      );
+      win.document.close();
+    } catch {
+      // Even if writing the placeholder fails, keep pendingAuthWindow so deliverAuthUrlToWindow can navigate it.
     }
   } catch {
     // Popup blocked; fallback CTA link stays visible in the modal.
@@ -510,9 +519,13 @@ function deliverAuthUrlToWindow(url: string): void {
   lastOpenedAuthUrl = url;
   try {
     if (pendingAuthWindow && !pendingAuthWindow.closed) {
-      pendingAuthWindow.location.href = url;
-      pendingAuthWindow.focus();
-      return;
+      try {
+        pendingAuthWindow.location.replace(url);
+        pendingAuthWindow.focus();
+        return;
+      } catch {
+        pendingAuthWindow = null;
+      }
     }
     const opened = window.open(url, '_blank', 'noopener,noreferrer');
     if (!opened) {
@@ -890,6 +903,7 @@ function handleWorkerMessage(ev: MessageEvent): void {
     case 'FATAL':
       state.booting = false;
       state.lastError = m.message || 'Fatal worker error';
+      closeBlankPendingAuthWindow();
       pushLog(`FATAL: ${state.lastError}`);
       announce(`Tunnel error: ${state.lastError}`);
       break;
@@ -959,6 +973,7 @@ export async function bootDoubleHop(opts?: { fromUserGesture?: boolean }): Promi
     worker.addEventListener('error', (err) => {
       state.lastError = `Worker error: ${err.message}`;
       state.booting = false;
+      closeBlankPendingAuthWindow();
       pushLog(state.lastError);
     });
     liveTransport = new UnkernelVsockTransport(worker, state.sessionToken);
