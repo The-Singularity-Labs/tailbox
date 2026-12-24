@@ -10,6 +10,7 @@ import {
   importDbBytes,
   listAllTags,
   parseSearchQuery,
+  removeIndexedPath,
   removeTag,
   searchIndex,
   setDescription,
@@ -177,5 +178,84 @@ describe('SQLite FTS5 search index & custom tags', () => {
     await expect(importDbBytes(new TextEncoder().encode('not a sqlite index'))).rejects.toThrow(
       'Invalid search index file.',
     );
+  });
+
+  it('migrates a legacy 2,000-row 6-column FTS5 DB without fts_map quickly and supports search, tags, descriptions, and removal', async () => {
+    const { default: sqlite3InitModule } = await import('@sqlite.org/sqlite-wasm');
+    const sqlite3 = await (sqlite3InitModule as unknown as (opts?: Record<string, unknown>) => Promise<any>)({
+      print: () => {},
+      printErr: () => {},
+    });
+    const legacy = new sqlite3.oo1.DB(':memory:', 'c');
+    legacy.exec(`
+      CREATE TABLE files (
+        path TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        parent TEXT NOT NULL,
+        ext TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        size INTEGER NOT NULL DEFAULT 0,
+        last_modified TEXT NOT NULL DEFAULT '',
+        is_dir INTEGER NOT NULL DEFAULT 0,
+        indexed_at INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE tags (
+        path TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        created_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (path, tag)
+      );
+      CREATE VIRTUAL TABLE files_fts USING fts5(
+        path UNINDEXED,
+        name,
+        parent,
+        ext,
+        mime,
+        tags,
+        tokenize='unicode61 remove_diacritics 2'
+      );
+      BEGIN;
+    `);
+    for (let i = 0; i < 2000; i++) {
+      const p = `/taildrive.test/nas-01/archive/item_${i}.txt`;
+      const name = `item_${i}.txt`;
+      const tag = i === 1234 ? 'legacytag' : '';
+      legacy.exec({
+        sql: 'INSERT INTO files (path, name, parent, ext, mime, size, last_modified, is_dir, indexed_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1000)',
+        bind: [p, name, '/taildrive.test/nas-01/archive/', 'txt', 'text/plain', 100 + i, '2026-01-01'],
+      });
+      if (tag) {
+        legacy.exec({
+          sql: 'INSERT INTO tags (path, tag, created_at) VALUES (?, ?, 1000)',
+          bind: [p, tag],
+        });
+      }
+      legacy.exec({
+        sql: 'INSERT INTO files_fts (path, name, parent, ext, mime, tags) VALUES (?, ?, ?, ?, ?, ?)',
+        bind: [p, name, '/taildrive.test/nas-01/archive/', 'txt', 'text/plain', tag],
+      });
+    }
+    legacy.exec('COMMIT;');
+    const raw = sqlite3.capi.sqlite3_js_db_export(legacy);
+    const legacyBytes = raw instanceof Uint8Array ? new Uint8Array(raw) : new Uint8Array(raw);
+    legacy.close();
+
+    const start = performance.now();
+    const stats = await importDbBytes(legacyBytes);
+    const elapsedMs = performance.now() - start;
+
+    expect(stats.fileCount).toBe(2000);
+    expect(stats.tagCount).toBe(1);
+    expect(elapsedMs).toBeLessThan(2000);
+
+    expect((await searchIndex('item_1234')).map((h) => h.name)).toEqual(['item_1234.txt']);
+    expect((await searchIndex('tag:legacytag')).map((h) => h.name)).toEqual(['item_1234.txt']);
+
+    await setDescription('/taildrive.test/nas-01/archive/item_1234.txt', 'Important migrated note');
+    expect((await searchIndex('migrated')).map((h) => h.name)).toEqual(['item_1234.txt']);
+
+    const afterRemove = await removeIndexedPath('/taildrive.test/nas-01/archive/item_1234.txt');
+    expect(afterRemove.fileCount).toBe(1999);
+    expect(await searchIndex('item_1234')).toEqual([]);
   });
 });

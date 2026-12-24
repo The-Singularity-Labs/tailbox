@@ -175,7 +175,7 @@ async function loadSqlite3(): Promise<any> {
   return sqlite3Promise;
 }
 
-function ensureSchema(db: any): void {
+function ensureSchema(db: any): boolean {
   db.exec(`
     CREATE TABLE IF NOT EXISTS files (
       path TEXT PRIMARY KEY,
@@ -200,45 +200,68 @@ function ensureSchema(db: any): void {
       description TEXT NOT NULL DEFAULT '',
       updated_at INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS fts_map (
+      rid INTEGER PRIMARY KEY AUTOINCREMENT,
+      path TEXT NOT NULL UNIQUE
+    );
   `);
 
   const ftsSql = String(
     db.selectValue("SELECT sql FROM sqlite_master WHERE type='table' AND name='files_fts'") ?? '',
   );
-  if (!ftsSql || !/\bdescription\b/i.test(ftsSql)) {
-    db.exec(`
-      DROP TABLE IF EXISTS files_fts;
-      CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-        path UNINDEXED,
-        name,
-        parent,
-        ext,
-        mime,
-        tags,
-        description,
-        tokenize='unicode61 remove_diacritics 2'
-      );
-    `);
-    if (ftsSql) {
-      const rows = db.exec({
-        sql: `SELECT path FROM files
-              UNION SELECT path FROM tags
-              UNION SELECT path FROM descriptions`,
-        returnValue: 'resultRows',
-        rowMode: 'array',
-      }) as unknown[][];
-      db.exec('BEGIN');
-      try {
-        for (const r of rows) {
-          rebuildFtsRowSync(db, String(r[0]));
-        }
-        db.exec('COMMIT');
-      } catch (err) {
-        db.exec('ROLLBACK');
-        throw err;
-      }
+  const ftsNeedsMigration = !ftsSql || !/\bdescription\b/i.test(ftsSql);
+  const ftsMapCount = Number(db.selectValue('SELECT COUNT(*) FROM fts_map') ?? 0) || 0;
+  const sourceRowCount =
+    (Number(db.selectValue('SELECT COUNT(*) FROM files') ?? 0) || 0) +
+    (Number(db.selectValue('SELECT COUNT(*) FROM tags') ?? 0) || 0) +
+    (Number(db.selectValue('SELECT COUNT(*) FROM descriptions') ?? 0) || 0);
+  const needsMapBackfill = !ftsNeedsMigration && ftsMapCount === 0 && sourceRowCount > 0;
+
+  if (ftsNeedsMigration || needsMapBackfill) {
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        DROP TABLE IF EXISTS files_fts;
+        CREATE VIRTUAL TABLE files_fts USING fts5(
+          path UNINDEXED,
+          name,
+          parent,
+          ext,
+          mime,
+          tags,
+          description,
+          tokenize='unicode61 remove_diacritics 2'
+        );
+        DELETE FROM fts_map;
+        INSERT OR IGNORE INTO fts_map (path)
+          SELECT path FROM files
+          UNION SELECT path FROM tags
+          UNION SELECT path FROM descriptions;
+        INSERT INTO files_fts (rowid, path, name, parent, ext, mime, tags, description)
+          SELECT
+            m.rid,
+            m.path,
+            COALESCE(f.name, m.path),
+            COALESCE(f.parent, '/'),
+            COALESCE(f.ext, ''),
+            COALESCE(f.mime, ''),
+            COALESCE((SELECT GROUP_CONCAT(t.tag, ' ') FROM tags t WHERE t.path = m.path), ''),
+            COALESCE((SELECT d.description FROM descriptions d WHERE d.path = m.path), '')
+          FROM fts_map m
+          LEFT JOIN files f ON f.path = m.path
+          WHERE f.path IS NOT NULL
+             OR EXISTS (SELECT 1 FROM tags t WHERE t.path = m.path)
+             OR EXISTS (SELECT 1 FROM descriptions d WHERE d.path = m.path AND TRIM(d.description) != '');
+      `);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
     }
+    return Boolean(ftsSql) || sourceRowCount > 0;
   }
+
+  return false;
 }
 
 function loadSavedMeta(): void {
@@ -270,11 +293,12 @@ async function getDb(): Promise<any> {
       }
     }
     if (savedBytes && savedBytes.byteLength > 0) {
+      let migrated = false;
       try {
         const p = sqlite3.wasm.allocFromTypedArray(savedBytes);
         const flags =
           sqlite3.capi.SQLITE_DESERIALIZE_FREEONCLOSE | sqlite3.capi.SQLITE_DESERIALIZE_RESIZEABLE;
-        const rc = sqlite3.capi.sqlite3_deserialize(
+        sqlite3.capi.sqlite3_deserialize(
           db.pointer,
           'main',
           p,
@@ -282,13 +306,16 @@ async function getDb(): Promise<any> {
           savedBytes.byteLength,
           flags,
         );
-        if (rc !== 0) {
-          ensureSchema(db);
-        } else {
-          ensureSchema(db);
-        }
+        migrated = ensureSchema(db);
       } catch {
-        ensureSchema(db);
+        migrated = ensureSchema(db);
+      }
+      if (migrated) {
+        try {
+          await persistDb(db);
+        } catch {
+          // ignore persistence quota failures on migration
+        }
       }
     } else {
       ensureSchema(db);
@@ -386,8 +413,17 @@ function getDescriptionSync(db: any, path: string): string {
   return String(db.selectValue('SELECT description FROM descriptions WHERE path = ?', [path]) ?? '');
 }
 
+function computeDbByteLengthSync(db: any): number {
+  const pageCount = Number(db.selectValue('PRAGMA page_count') ?? 0) || 0;
+  const pageSize = Number(db.selectValue('PRAGMA page_size') ?? 0) || 0;
+  return pageCount * pageSize;
+}
+
 function rebuildFtsRowSync(db: any, path: string): void {
-  db.exec({ sql: 'DELETE FROM files_fts WHERE path = ?', bind: [path] });
+  const existingRid = db.selectValue('SELECT rid FROM fts_map WHERE path = ?', [path]);
+  if (existingRid != null) {
+    db.exec({ sql: 'DELETE FROM files_fts WHERE rowid = ?', bind: [existingRid] });
+  }
   const rows = db.exec({
     sql: 'SELECT path, name, parent, ext, mime FROM files WHERE path = ?',
     bind: [path],
@@ -396,32 +432,31 @@ function rebuildFtsRowSync(db: any, path: string): void {
   }) as Array<{ path: string; name: string; parent: string; ext: string; mime: string }>;
   const tagsJoined = getTagsJoinedSync(db, path);
   const desc = getDescriptionSync(db, path);
-  if (rows.length > 0) {
-    const r = rows[0];
-    db.exec({
-      sql: 'INSERT INTO files_fts (path, name, parent, ext, mime, tags, description) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      bind: [r.path, r.name, r.parent, r.ext, r.mime, tagsJoined, desc],
-    });
-  } else if (tagsJoined || desc) {
-    const name = path.split('/').filter(Boolean).pop() || path;
-    const isDir = path.endsWith('/');
-    db.exec({
-      sql: 'INSERT INTO files_fts (path, name, parent, ext, mime, tags, description) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      bind: [path, name, parentFromPath(path), extFromName(name, isDir), '', tagsJoined, desc],
-    });
+  if (rows.length > 0 || tagsJoined || desc) {
+    db.exec({ sql: 'INSERT OR IGNORE INTO fts_map (path) VALUES (?)', bind: [path] });
+    const rid = db.selectValue('SELECT rid FROM fts_map WHERE path = ?', [path]);
+    if (rows.length > 0) {
+      const r = rows[0];
+      db.exec({
+        sql: 'INSERT INTO files_fts (rowid, path, name, parent, ext, mime, tags, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        bind: [rid, r.path, r.name, r.parent, r.ext, r.mime, tagsJoined, desc],
+      });
+    } else {
+      const name = path.split('/').filter(Boolean).pop() || path;
+      const isDir = path.endsWith('/');
+      db.exec({
+        sql: 'INSERT INTO files_fts (rowid, path, name, parent, ext, mime, tags, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        bind: [rid, path, name, parentFromPath(path), extFromName(name, isDir), '', tagsJoined, desc],
+      });
+    }
+  } else if (existingRid != null) {
+    db.exec({ sql: 'DELETE FROM fts_map WHERE rid = ?', bind: [existingRid] });
   }
 }
 
 export async function initSearchIndex(): Promise<IndexStats> {
   const db = await getDb();
-  let byteLength = 0;
-  try {
-    const sqlite3 = await loadSqlite3();
-    const raw = sqlite3.capi.sqlite3_js_db_export(db);
-    byteLength = raw.byteLength || 0;
-  } catch {
-    byteLength = 0;
-  }
+  const byteLength = computeDbByteLengthSync(db);
   return computeStatsSync(db, byteLength);
 }
 
@@ -523,10 +558,14 @@ export async function removeIndexedPath(path: string): Promise<IndexStats> {
   const likePrefix = path.endsWith('/') ? `${path}%` : `${path}/%`;
   db.exec('BEGIN');
   try {
+    db.exec({
+      sql: 'DELETE FROM files_fts WHERE rowid IN (SELECT rid FROM fts_map WHERE path = ? OR path LIKE ?)',
+      bind: [path, likePrefix],
+    });
+    db.exec({ sql: 'DELETE FROM fts_map WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
     db.exec({ sql: 'DELETE FROM files WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
     db.exec({ sql: 'DELETE FROM tags WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
     db.exec({ sql: 'DELETE FROM descriptions WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
-    db.exec({ sql: 'DELETE FROM files_fts WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -859,7 +898,7 @@ export async function clearSearchIndex(keepAnnotations = false): Promise<IndexSt
   const db = await getDb();
   db.exec('BEGIN');
   try {
-    db.exec('DELETE FROM files; DELETE FROM files_fts;');
+    db.exec('DELETE FROM files; DELETE FROM files_fts; DELETE FROM fts_map;');
     if (!keepAnnotations) {
       db.exec('DELETE FROM tags; DELETE FROM descriptions;');
     } else {

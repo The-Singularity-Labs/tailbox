@@ -1133,6 +1133,11 @@ function handleWorkerMessage(ev: MessageEvent): void {
         const deepLink = parseHashPath();
         void (deepLink ? openDeepLink(deepLink) : navigateTo('/'));
         maybeOpenFirstLoadIndexPrompt();
+        if (hasSavedIndexMeta()) {
+          setTimeout(() => {
+            void refreshIndexState();
+          }, 0);
+        }
       }
       break;
     }
@@ -1275,8 +1280,13 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
   }
 
   let rootfsUrl = `${BASE_URL}images/taildrive-rootfs.erofs`;
+  const manifestAbort = new AbortController();
+  const manifestTimer = setTimeout(() => manifestAbort.abort(), 4000);
   try {
-    const manifestRes = await fetch(`${BASE_URL}images/manifest.json`, { cache: 'no-cache' });
+    const manifestRes = await fetch(`${BASE_URL}images/manifest.json`, {
+      cache: 'no-cache',
+      signal: manifestAbort.signal,
+    });
     if (manifestRes.ok) {
       const manifest = (await manifestRes.json()) as { url?: string; sha256?: string };
       if (manifest.url) {
@@ -1290,6 +1300,8 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
     }
   } catch {
     // default
+  } finally {
+    clearTimeout(manifestTimer);
   }
 
   if (!worker || worker !== activeWorker) return;
@@ -1458,29 +1470,58 @@ export async function wipeAndLogout(): Promise<void> {
   }
 }
 
-export async function restoreSavedSession(): Promise<void> {
-  // Only load persisted search index Wasm if an index, tags, or descriptions already exist.
+function readSavedIndexMeta(): Partial<IndexStats> | null {
+  if (typeof localStorage === 'undefined') return null;
   try {
-    const rawMeta = typeof localStorage !== 'undefined' ? localStorage.getItem('tailbox_sqlite_meta_v1') : null;
-    if (rawMeta) {
-      const meta = JSON.parse(rawMeta) as {
-        totalItems?: number;
-        fileCount?: number;
-        tagCount?: number;
-        describedItemCount?: number;
-      };
-      if (
-        (meta.totalItems ?? meta.fileCount ?? 0) > 0 ||
-        (meta.tagCount ?? 0) > 0 ||
-        (meta.describedItemCount ?? 0) > 0
-      ) {
-        void refreshIndexState();
-      }
-    }
+    const rawMeta = localStorage.getItem('tailbox_sqlite_meta_v1');
+    if (!rawMeta) return null;
+    const parsed = JSON.parse(rawMeta) as Partial<IndexStats>;
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
-    // ignore corrupt meta
+    return null;
   }
+}
+
+function hasSavedIndexMeta(): boolean {
+  const meta = readSavedIndexMeta();
+  if (!meta) return false;
+  return (
+    (meta.totalItems ?? meta.fileCount ?? 0) > 0 ||
+    (meta.tagCount ?? 0) > 0 ||
+    (meta.describedItemCount ?? 0) > 0
+  );
+}
+
+function hydrateIndexStatsFromMeta(): boolean {
+  const meta = readSavedIndexMeta();
+  if (!meta) return false;
+  const hasData =
+    (meta.totalItems ?? meta.fileCount ?? 0) > 0 ||
+    (meta.tagCount ?? 0) > 0 ||
+    (meta.describedItemCount ?? 0) > 0;
+  if (!hasData) return false;
+  applyIndexStats({
+    fileCount: Number(meta.fileCount) || 0,
+    folderCount: Number(meta.folderCount) || 0,
+    totalItems: Number(meta.totalItems) || (Number(meta.fileCount) || 0) + (Number(meta.folderCount) || 0),
+    totalContentBytes: Number(meta.totalContentBytes) || 0,
+    tagCount: Number(meta.tagCount) || 0,
+    taggedItemCount: Number(meta.taggedItemCount) || 0,
+    describedItemCount: Number(meta.describedItemCount) || 0,
+    byteLength: Number(meta.byteLength) || 0,
+    lastIndexedAt: Number(meta.lastIndexedAt) || 0,
+  });
+  return true;
+}
+
+export async function restoreSavedSession(): Promise<void> {
+  // Hydrate saved index stats immediately from localStorage without loading SQLite Wasm on boot.
+  // In live mode, defer loading SQLite Wasm until after Tailscale sign-in finishes.
+  const hasSavedIndex = hydrateIndexStatsFromMeta();
   if (state.mode === 'mock') {
+    if (hasSavedIndex) {
+      void refreshIndexState();
+    }
     if (isOfflineExitMockParam) {
       return;
     }
