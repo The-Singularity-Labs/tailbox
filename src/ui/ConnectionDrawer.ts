@@ -215,7 +215,7 @@ export const ConnectionDrawer = () => html`
                 Continue to Tailscale Login →
               </a>
               <div class="tac-step-hint">
-                We opened a sign-in tab for you. Come back here after tapping Connect.
+                Tap above to sign in with Tailscale (or return here if a tab already opened).
               </div>
               <div class="tac-callout-url tac-mono">${() => state.outerAuthUrl}</div>
             </div>

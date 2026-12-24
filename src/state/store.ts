@@ -473,7 +473,6 @@ let worker: Worker | null = null;
 let liveTransport: UnkernelVsockTransport | null = null;
 const mockTransport = new MockWebDavTransport();
 let outerStateRaw: unknown = undefined;
-let pendingAuthWindow: Window | null = null;
 let lastOpenedAuthUrl = '';
 let sessionExpiryTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -486,64 +485,13 @@ function clonePlain<T>(val: T): T | undefined {
   }
 }
 
-function openPendingAuthWindow(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (pendingAuthWindow && !pendingAuthWindow.closed) {
-      pendingAuthWindow.focus();
-      return;
-    }
-    const win = window.open('', 'tailbox-auth');
-    if (!win) return;
-    pendingAuthWindow = win;
-    try {
-      win.document.open();
-      win.document.write(
-        '<!doctype html><html><head><meta charset="utf-8"><title>Tailbox Sign In</title></head>' +
-          '<body style="font-family:-apple-system,system-ui,sans-serif;background:#FAF9F5;color:#1F1E1D;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">' +
-          '<div><h2 style="margin:0 0 8px;">Opening Tailscale login...</h2>' +
-          '<p style="margin:0;color:#5C5852;">One moment while Tailbox prepares your secure sign-in link.</p></div>' +
-          '</body></html>',
-      );
-      win.document.close();
-    } catch {
-      // Even if writing the placeholder fails, keep pendingAuthWindow so deliverAuthUrlToWindow can navigate it.
-    }
-  } catch {
-    // Popup blocked; fallback CTA link stays visible in the modal.
-  }
-}
-
 function deliverAuthUrlToWindow(url: string): void {
-  if (typeof window === 'undefined' || !url || url === lastOpenedAuthUrl) return;
+  if (typeof window === 'undefined' || !/^https?:\/\//i.test(url) || url === lastOpenedAuthUrl) return;
   lastOpenedAuthUrl = url;
   try {
-    if (pendingAuthWindow && !pendingAuthWindow.closed) {
-      try {
-        pendingAuthWindow.location.replace(url);
-        pendingAuthWindow.focus();
-        return;
-      } catch {
-        pendingAuthWindow = null;
-      }
-    }
-    const opened = window.open(url, '_blank', 'noopener,noreferrer');
-    if (!opened) {
-      pendingAuthWindow = null;
-    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   } catch {
-    // Fallback link remains visible in the modal.
-  }
-}
-
-function closeBlankPendingAuthWindow(): void {
-  try {
-    if (pendingAuthWindow && !pendingAuthWindow.closed && pendingAuthWindow.location.href === 'about:blank') {
-      pendingAuthWindow.close();
-      pendingAuthWindow = null;
-    }
-  } catch {
-    // Cross-origin means it already navigated to Tailscale login; leave it open!
+    // Fallback CTA link remains visible in the modal.
   }
 }
 
@@ -791,7 +739,6 @@ function handleWorkerMessage(ev: MessageEvent): void {
       }
       if (st.state === 'running') {
         state.lastError = '';
-        closeBlankPendingAuthWindow();
       } else if (st.error) {
         const msg = String(st.error);
         if (/410|auth path not found/i.test(msg)) {
@@ -859,7 +806,6 @@ function handleWorkerMessage(ev: MessageEvent): void {
         deliverAuthUrlToWindow(st.authUrl);
       }
       if (st.quad100Ok && !wasOk) {
-        closeBlankPendingAuthWindow();
         state.authenticatedAt = state.authenticatedAt || Date.now();
         state.sessionExpiredReason = '';
         state.lastError = '';
@@ -903,7 +849,6 @@ function handleWorkerMessage(ev: MessageEvent): void {
     case 'FATAL':
       state.booting = false;
       state.lastError = m.message || 'Fatal worker error';
-      closeBlankPendingAuthWindow();
       pushLog(`FATAL: ${state.lastError}`);
       announce(`Tunnel error: ${state.lastError}`);
       break;
@@ -953,10 +898,7 @@ export async function registerServiceWorker(): Promise<void> {
   }
 }
 
-export async function bootDoubleHop(opts?: { fromUserGesture?: boolean }): Promise<void> {
-  if (opts?.fromUserGesture && !outerStateRaw && !state.outerAuthKey.trim()) {
-    openPendingAuthWindow();
-  }
+export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Promise<void> {
   state.mode = 'live';
   state.lastError = '';
   state.lastSuccess = '';
@@ -973,7 +915,6 @@ export async function bootDoubleHop(opts?: { fromUserGesture?: boolean }): Promi
     worker.addEventListener('error', (err) => {
       state.lastError = `Worker error: ${err.message}`;
       state.booting = false;
-      closeBlankPendingAuthWindow();
       pushLog(state.lastError);
     });
     liveTransport = new UnkernelVsockTransport(worker, state.sessionToken);
@@ -1018,20 +959,11 @@ export async function bootDoubleHop(opts?: { fromUserGesture?: boolean }): Promi
   });
 }
 
-export function applyExitNode(name: string, opts?: { fromUserGesture?: boolean }): void {
+export function applyExitNode(name: string, _opts?: { fromUserGesture?: boolean }): void {
   const clean = name.trim();
   state.exitNode = clean;
   void persistIfEnabled();
   if (worker && clean) {
-    if (
-      opts?.fromUserGesture &&
-      !state.quad100Ok &&
-      !state.innerStateB64 &&
-      !state.innerAuthKey.trim() &&
-      !state.outerAuthKey.trim()
-    ) {
-      openPendingAuthWindow();
-    }
     worker.postMessage({ type: 'SET_EXIT_NODE', exitNode: clean });
     announce(`Selected Exit Node: ${clean}`);
   }
@@ -1039,7 +971,6 @@ export function applyExitNode(name: string, opts?: { fromUserGesture?: boolean }
 
 export function retryInnerLogin(): void {
   if (!worker) return;
-  openPendingAuthWindow();
   lastOpenedAuthUrl = '';
   state.innerAuthUrl = '';
   worker.postMessage({
