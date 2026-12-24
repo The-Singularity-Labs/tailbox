@@ -32,6 +32,7 @@
     "highlight.js": "^11.13.0",
     "lucide": "^0.511.0",
     "marked": "^18.4.4",
+    "pdfjs-dist": "^6.5.438",
     "pptx-preview": "^1.0.7",
     "unkernel": "latest",
     "xlsx": "^0.18.5"

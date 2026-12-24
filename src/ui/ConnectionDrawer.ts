@@ -10,6 +10,7 @@ import {
   wipeAndLogout,
 } from '../state/store.ts';
 import { svgEl } from './icons.ts';
+import { wipeoutLoaderTemplate } from './WipeoutSvg.ts';
 
 function step1Done(): boolean {
   return state.outerState === 'running';
@@ -233,6 +234,14 @@ export const ConnectionDrawer = () => html`
                     : html`<wa-spinner style="font-size:14px;"></wa-spinner> Starting Tailbox...`
                   : 'Sign in with Tailscale'}
             </button>
+            <div
+              style="${() => (state.booting && !state.outerAuthUrl ? 'display:block;' : 'display:none;')}"
+            >
+              ${() =>
+                state.booting && !state.outerAuthUrl
+                  ? wipeoutLoaderTemplate('BOOTING TUNNEL', 'INITIALIZING LINUX WASM GUEST')
+                  : ''}
+            </div>
           </div>
 
           <div
