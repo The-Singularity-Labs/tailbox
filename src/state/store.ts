@@ -121,6 +121,9 @@ export type AppState = {
   // Tunnel telemetry
   booting: boolean;
   bootReady: boolean;
+  bootStage: string;
+  bootDetail: string;
+  bootPercent: number | null;
   outerState: string;
   outerIp: string;
   outerExitUsable: boolean;
@@ -357,6 +360,9 @@ export const state = reactive<AppState>({
 
   booting: false,
   bootReady: isMockParam,
+  bootStage: '',
+  bootDetail: '',
+  bootPercent: null,
   outerState: isMockParam ? 'running' : 'idle',
   outerIp: isMockParam ? '100.64.0.10' : '',
   outerExitUsable: isMockParam && !isOfflineExitMockParam,
@@ -972,10 +978,36 @@ export async function persistIfEnabled(): Promise<void> {
   });
 }
 
+function detectMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(pointer: coarse)').matches) return true;
+  }
+  if (/Android|iPhone|iPad|iPod|Mobi/i.test(nav.userAgent || '')) return true;
+  if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4) return true;
+  return false;
+}
+
+const pendingPings = new Map<string, () => void>();
+
 function handleWorkerMessage(ev: MessageEvent): void {
   const m = ev.data;
   if (!m || typeof m !== 'object') return;
   switch (m.type) {
+    case 'PONG': {
+      const done = m.pingId ? pendingPings.get(String(m.pingId)) : undefined;
+      if (done) {
+        pendingPings.delete(String(m.pingId));
+        done();
+      }
+      break;
+    }
+    case 'BOOT_STAGE':
+      state.bootStage = String(m.stage || '');
+      state.bootDetail = String(m.detail || '');
+      state.bootPercent = typeof m.percent === 'number' ? m.percent : null;
+      break;
     case 'LOG':
       pushLog(m.line);
       break;
@@ -1005,8 +1037,13 @@ function handleWorkerMessage(ev: MessageEvent): void {
       state.outerExitReason = st.exitNode?.reason || '';
       const home = st.derp?.find((d: any) => d.home);
       state.outerDerpRttMs = home?.rttMs != null ? `${Math.round(home.rttMs)}ms` : '';
-      if (st.state === 'running' || st.state === 'connecting' || st.state === 'logged-out') {
+      if (st.state === 'needs-login' && st.authURL) {
+        state.outerAuthUrl = st.authURL;
+      } else if (st.state === 'running' || st.state === 'connecting' || st.state === 'logged-out') {
         state.outerAuthUrl = '';
+      }
+      if (st.state === 'stopped' || st.state === 'logged-out') {
+        state.booting = false;
       }
       if (st.state === 'running') {
         state.lastError = '';
@@ -1102,11 +1139,17 @@ function handleWorkerMessage(ev: MessageEvent): void {
     case 'BOOT_READY':
       state.booting = false;
       state.bootReady = true;
+      state.bootStage = '';
+      state.bootDetail = '';
+      state.bootPercent = null;
       pushLog('Double-Hop worker ready.');
       break;
     case 'LOGOUT_DONE':
       state.booting = false;
       state.bootReady = false;
+      state.bootStage = '';
+      state.bootDetail = '';
+      state.bootPercent = null;
       state.outerState = 'logged-out';
       state.outerIp = '';
       state.outerExitUsable = false;
@@ -1127,6 +1170,9 @@ function handleWorkerMessage(ev: MessageEvent): void {
       break;
     case 'FATAL':
       state.booting = false;
+      state.bootStage = '';
+      state.bootDetail = '';
+      state.bootPercent = null;
       state.lastError = m.message || 'Fatal worker error';
       pushLog(`FATAL: ${state.lastError}`);
       announce(`Tunnel error: ${state.lastError}`);
@@ -1143,7 +1189,10 @@ export async function registerServiceWorker(): Promise<void> {
   }
   try {
     const reg = await navigator.serviceWorker.register(`${BASE_URL}sw.js`, { scope: BASE_URL });
-    await navigator.serviceWorker.ready;
+    await Promise.race([
+      navigator.serviceWorker.ready.then(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    ]);
     const sw = reg.active || navigator.serviceWorker.controller;
     if (!sw) throw new Error('Service Worker registered without active worker');
 
@@ -1184,6 +1233,9 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
   state.sessionExpiredReason = '';
   state.booting = true;
   state.bootReady = false;
+  state.bootStage = 'outer-connecting';
+  state.bootDetail = 'Connecting to Tailscale...';
+  state.bootPercent = null;
   state.outerAuthUrl = '';
   state.innerAuthUrl = '';
   lastOpenedAuthUrl = '';
@@ -1258,7 +1310,7 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
       outerState: state.persistState ? clonePlain(outerStateRaw) : undefined,
       innerStateB64: state.persistState && state.innerStateB64 ? state.innerStateB64 : undefined,
       strategy: state.strategy,
-      memoryMiB: 512,
+      memoryMiB: detectMobileDevice() ? 256 : 512,
     },
   });
 }
@@ -1269,9 +1321,72 @@ export function openExitNodePicker(): void {
 }
 
 export function cancelReconnect(): void {
+  if (worker) {
+    try {
+      worker.terminate();
+    } catch {
+      // ignore
+    }
+    worker = null;
+    liveTransport = null;
+  }
+  pendingPings.clear();
   state.booting = false;
-  state.exitNodePickerForced = true;
+  state.bootReady = false;
+  state.bootStage = '';
+  state.bootDetail = '';
+  state.bootPercent = null;
+  state.outerAuthUrl = '';
+  state.innerAuthUrl = '';
+  if (state.outerState === 'running') {
+    state.exitNodePickerForced = true;
+  } else {
+    state.outerState = 'idle';
+    state.exitNodePickerForced = false;
+  }
   state.connectionDrawerOpen = true;
+}
+
+export async function checkWorkerHealthOnResume(): Promise<void> {
+  if (state.mode === 'mock' || !worker || state.quad100Ok) return;
+  if (!(state.booting || state.outerAuthUrl || state.innerAuthUrl)) return;
+  const activeWorker = worker;
+  const pingId = `ping-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+  const alive = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingPings.delete(pingId);
+      resolve(false);
+    }, 3000);
+    pendingPings.set(pingId, () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+    try {
+      activeWorker.postMessage({ type: 'PING', pingId });
+    } catch {
+      clearTimeout(timer);
+      pendingPings.delete(pingId);
+      resolve(false);
+    }
+  });
+  if (!alive && worker === activeWorker) {
+    try {
+      activeWorker.terminate();
+    } catch {
+      // ignore
+    }
+    worker = null;
+    liveTransport = null;
+    state.booting = false;
+    state.bootStage = '';
+    state.bootDetail = '';
+    state.bootPercent = null;
+    state.outerState = 'idle';
+    state.outerAuthUrl = '';
+    state.innerAuthUrl = '';
+    state.lastError = 'Connection paused while in the background. Tap Sign in with Tailscale to reconnect.';
+    pushLog('[ui] Worker stopped responding after returning from background; reset for clean reconnect.');
+  }
 }
 
 export function applyExitNode(name: string, _opts?: { fromUserGesture?: boolean }): void {
@@ -1308,9 +1423,13 @@ export function applyExitNode(name: string, _opts?: { fromUserGesture?: boolean 
 }
 
 export function retryInnerLogin(): void {
-  if (!worker) return;
+  if (!worker) {
+    void bootDoubleHop({ fromUserGesture: true });
+    return;
+  }
   lastOpenedAuthUrl = '';
   state.innerAuthUrl = '';
+  state.bootDetail = 'Retrying secure folder tunnel...';
   worker.postMessage({
     type: 'INNER_LOGIN_RETRY',
     authKey: (state.innerAuthKey.trim() || state.outerAuthKey.trim()) || undefined,

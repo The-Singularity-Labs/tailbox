@@ -201,11 +201,13 @@ class HostVsockMux {
 let vm: any = null;
 let mux: HostVsockMux | null = null;
 let tsClient: any = null;
+let netStack: any = null;
 let statusTimer: ReturnType<typeof setInterval> | null = null;
 let lastBootCfg: WorkerBootConfig | null = null;
 let innerStarted = false;
 let innerStarting = false;
-let innerStartPendingForExit = false;
+let guestBooting = false;
+let guestAbort: AbortController | null = null;
 
 const activeUploads = new Map<string, () => void>();
 const activeSwStreams = new Map<string, () => void>();
@@ -217,6 +219,10 @@ function post(msg: unknown, transfer?: Transferable[]): void {
   } else {
     (self as any).postMessage(msg);
   }
+}
+
+function postBootStage(stage: string, detail: string, percent: number | null = null): void {
+  post({ type: 'BOOT_STAGE', stage, detail, percent });
 }
 
 function log(line: string): void {
@@ -249,7 +255,6 @@ function startStatusPolling(): void {
 async function startInnerTailscaled(overrideStrategy?: string): Promise<void> {
   if (!mux || !lastBootCfg || innerStarting) return;
   innerStarting = true;
-  innerStartPendingForExit = false;
   try {
     const rawStrat = overrideStrategy || lastBootCfg.strategy;
     const strategy = rawStrat && rawStrat !== 'auto' ? rawStrat : 'path-b1-tun';
@@ -279,16 +284,128 @@ async function startInnerTailscaled(overrideStrategy?: string): Promise<void> {
   }
 }
 
+async function ensureGuestAndStartInner(overrideStrategy?: string): Promise<void> {
+  if (!lastBootCfg || !netStack || guestBooting || innerStarting) return;
+  if (vm && mux) {
+    await startInnerTailscaled(overrideStrategy);
+    return;
+  }
+
+  guestBooting = true;
+  guestAbort = new AbortController();
+  const signal = guestAbort.signal;
+
+  try {
+    const { createKernel } = await import('unkernel/web');
+    const requestedMem = lastBootCfg.memoryMiB ?? 512;
+    log(`[worker] Booting unkernel Linux guest from ${lastBootCfg.rootfsUrl} (${requestedMem} MiB)...`);
+    postBootStage('guest-download', 'Downloading Linux guest kernel...', 0);
+
+    vm = await createKernel({
+      distro: lastBootCfg.rootfsUrl,
+      memoryMiB: requestedMem,
+      net: netStack,
+      signal,
+      log: (m: string) => log(`[kernel] ${m}`),
+      onProgress: (p: any) => {
+        post({ type: 'BOOT_PROGRESS', progress: p });
+        if (!p || typeof p !== 'object') return;
+        switch (p.stage) {
+          case 'download': {
+            const loaded = Number(p.loaded) || 0;
+            const total = Number(p.total) || 0;
+            const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null;
+            const mbLoaded = (loaded / 1048576).toFixed(1);
+            const mbTotal = total > 0 ? ` / ${(total / 1048576).toFixed(1)} MB` : ' MB';
+            postBootStage('guest-download', `Downloading Linux kernel (${mbLoaded}${mbTotal})`, pct);
+            break;
+          }
+          case 'compile':
+            postBootStage('guest-compile', 'Compiling WebAssembly kernel...', null);
+            break;
+          case 'compiled':
+            postBootStage('guest-memory', 'Allocating guest memory...', null);
+            break;
+          case 'memory':
+            postBootStage('guest-instantiate', `Allocated ${p.mib ?? requestedMem} MiB · Starting kernel...`, null);
+            break;
+          case 'instantiate':
+            postBootStage('guest-instantiate', 'Instantiating Linux Wasm kernel...', null);
+            break;
+          case 'start':
+            postBootStage('guest-boot', 'Booting Alpine Linux guest...', null);
+            break;
+        }
+      },
+    });
+
+    if (signal.aborted) return;
+    postBootStage('guest-vsock', 'Starting Taildrive daemon inside guest...', null);
+
+    // Connect to taildrive-vsockd over AF_VSOCK:5000 (fallback vm.connect(5000))
+    let conn: any = null;
+    let transportLabel = '';
+    for (let i = 0; i < 40; i++) {
+      if (signal.aborted || !vm) return;
+      try {
+        conn = await vm.vsock.connect(5000, { timeout: 1500 });
+        transportLabel = 'AF_VSOCK:5000';
+        break;
+      } catch {
+        try {
+          conn = await vm.connect(5000);
+          transportLabel = 'loopback:5000';
+          break;
+        } catch {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    }
+    if (signal.aborted || !vm) return;
+    if (!conn) {
+      throw new Error('Unable to connect to guest taildrive-vsockd on port 5000');
+    }
+    log(`[worker] Connected to taildrive-vsockd via ${transportLabel}`);
+    mux = new HostVsockMux(conn, (ev) => {
+      if (ev?.op === 'CTRL_INNER_STATUS' && ev.data) {
+        post({ type: 'INNER_STATUS', status: ev.data });
+      }
+    });
+
+    const probe = await mux.ctrl('CTRL_PROBE');
+    post({ type: 'KERNEL_PROBE', probe: probe?.data, transport: transportLabel });
+
+    const st = tsClient?.status?.();
+    if (st?.state === 'running' && st?.exitNode?.usable) {
+      guestBooting = false;
+      postBootStage('inner-start', 'Starting inner Tailscale tunnel...', null);
+      await startInnerTailscaled(overrideStrategy);
+    } else {
+      log('[worker] Guest ready. Waiting for usable Exit Node to bring up Inner Quad100.');
+      post({ type: 'OUTER_WAITING_EXIT' });
+    }
+  } catch (err) {
+    if (!signal.aborted) {
+      const message = err instanceof Error ? err.message : String(err);
+      log(`[worker] Guest boot error: ${message}`);
+      post({ type: 'FATAL', message });
+    }
+  } finally {
+    guestBooting = false;
+    guestAbort = null;
+  }
+}
+
 async function boot(cfg: WorkerBootConfig): Promise<void> {
   await shutdown();
   lastBootCfg = { ...cfg };
   innerStarted = false;
   innerStarting = false;
-  innerStartPendingForExit = false;
 
-  log('[worker] Loading unkernel/web runtime...');
+  postBootStage('outer-loading', 'Connecting to Tailscale...');
+  log('[worker] Loading unkernel/web Tailscale runtime...');
   const uk = await import('unkernel/web');
-  const { createKernel, NetStack, loadTailscale } = uk;
+  const { NetStack, loadTailscale } = uk;
 
   const exitLabel = cfg.exitNode?.trim() || '';
   log(
@@ -317,6 +434,7 @@ async function boot(cfg: WorkerBootConfig): Promise<void> {
     },
     onAuthURL: (url: string) => {
       log(`[outer] Auth URL ready: ${url}`);
+      postBootStage('outer-auth', 'Waiting for Tailscale sign-in...');
       post({ type: 'OUTER_AUTH_URL', url });
     },
     onStatus: (status: any) => {
@@ -324,15 +442,29 @@ async function boot(cfg: WorkerBootConfig): Promise<void> {
         log(`[outer] status error: ${status.error}`);
       }
       post({ type: 'OUTER_STATUS', status });
+
+      if (!guestBooting && !vm) {
+        if (status?.state === 'starting') {
+          postBootStage('outer-connecting', 'Connecting to Tailscale control plane...');
+        } else if (status?.state === 'connecting') {
+          postBootStage('outer-derp', 'Connecting to Tailscale relay...');
+        } else if (status?.state === 'needs-machine-auth') {
+          postBootStage('outer-machine-auth', 'Waiting for admin approval in Tailscale...');
+        } else if (status?.state === 'running' && !status?.exitNode?.usable) {
+          postBootStage('outer-select-exit', 'Choose an online home device');
+          post({ type: 'OUTER_WAITING_EXIT' });
+        }
+      }
+
       if (
-        mux &&
-        !innerStarted &&
-        !innerStarting &&
         status?.state === 'running' &&
         status?.exitNode?.usable &&
-        (innerStartPendingForExit || Boolean(lastBootCfg?.exitNode?.trim()))
+        Boolean(lastBootCfg?.exitNode?.trim()) &&
+        !innerStarted &&
+        !innerStarting &&
+        !guestBooting
       ) {
-        void startInnerTailscaled();
+        void ensureGuestAndStartInner();
       }
     },
     log: (m: string) => log(`[outer] ${m}`),
@@ -349,100 +481,24 @@ async function boot(cfg: WorkerBootConfig): Promise<void> {
     },
   };
 
-  const netStack = new NetStack({
+  netStack = new NetStack({
     backend: noopBackend as any,
     tunnel: tsClient,
     log: (m: string) => log(`[net] ${m}`),
   });
-
-  log(`[worker] Booting unkernel Linux guest from ${cfg.rootfsUrl}...`);
-  vm = await createKernel({
-    distro: cfg.rootfsUrl,
-    memoryMiB: cfg.memoryMiB ?? 512,
-    net: netStack,
-    log: (m: string) => log(`[kernel] ${m}`),
-    onProgress: (p: unknown) => post({ type: 'BOOT_PROGRESS', progress: p }),
-  });
-
-  // Connect to taildrive-vsockd over AF_VSOCK:5000 (fallback vm.connect(5000))
-  let conn: any = null;
-  let transportLabel = '';
-  for (let i = 0; i < 40; i++) {
-    try {
-      conn = await vm.vsock.connect(5000, { timeout: 1500 });
-      transportLabel = 'AF_VSOCK:5000';
-      break;
-    } catch {
-      try {
-        conn = await vm.connect(5000);
-        transportLabel = 'loopback:5000';
-        break;
-      } catch {
-        await new Promise((r) => setTimeout(r, 400));
-      }
-    }
-  }
-  if (!conn) {
-    throw new Error('Unable to connect to guest taildrive-vsockd on port 5000');
-  }
-  log(`[worker] Connected to taildrive-vsockd via ${transportLabel}`);
-  mux = new HostVsockMux(conn, (ev) => {
-    if (ev?.op === 'CTRL_INNER_STATUS' && ev.data) {
-      post({ type: 'INNER_STATUS', status: ev.data });
-    }
-  });
-
-  const probe = await mux.ctrl('CTRL_PROBE');
-  post({ type: 'KERNEL_PROBE', probe: probe?.data, transport: transportLabel });
-
-  const activeExit = lastBootCfg?.exitNode?.trim() || '';
-  if (!activeExit) {
-    log('[worker] Guest ready. Complete Outer login and select an Exit Node to bring up Inner Quad100.');
-    post({ type: 'OUTER_WAITING_EXIT' });
-    return;
-  }
-
-  log(`[worker] Waiting for Outer Hop Exit Node (${activeExit})...`);
-  for (let i = 0; i < 120; i++) {
-    const st = tsClient.status?.();
-    if (st?.state === 'running' && st?.exitNode?.usable) {
-      log(`[worker] Outer Hop connected (${st.addresses?.[0] ?? ''}) via ${activeExit}`);
-      break;
-    }
-    if (
-      st?.state === 'running' &&
-      !st?.exitNode?.usable &&
-      (Boolean(st?.exitNode?.reason) || i >= 8)
-    ) {
-      log(
-        `[worker] Configured Exit Node (${lastBootCfg?.exitNode || activeExit}) is unavailable (${st?.exitNode?.reason || 'offline'}); waiting for user to select another Exit Node.`,
-      );
-      innerStartPendingForExit = true;
-      post({ type: 'OUTER_WAITING_EXIT' });
-      return;
-    }
-    if (innerStarted || innerStarting) return;
-    await new Promise((r) => setTimeout(r, 500));
-  }
-
-  const finalSt = tsClient.status?.();
-  if (finalSt?.state === 'running' && finalSt?.exitNode?.usable) {
-    await startInnerTailscaled();
-  } else {
-    innerStartPendingForExit = true;
-    log('[worker] Outer Hop still waiting for authentication or usable Exit Node.');
-    post({ type: 'OUTER_WAITING_EXIT' });
-  }
 }
 
 async function shutdown(): Promise<void> {
+  guestAbort?.abort();
+  guestAbort = null;
+  guestBooting = false;
+  netStack = null;
   if (statusTimer) {
     clearInterval(statusTimer);
     statusTimer = null;
   }
   innerStarted = false;
   innerStarting = false;
-  innerStartPendingForExit = false;
   for (const [, cancel] of activeUploads) cancel();
   activeUploads.clear();
   for (const [, cancel] of activeSwStreams) cancel();
@@ -704,20 +760,22 @@ self.addEventListener('message', async (ev: MessageEvent) => {
       case 'BOOT':
         await boot(msg.config);
         break;
+      case 'PING':
+        post({ type: 'PONG', pingId: msg.pingId });
+        break;
       case 'SET_EXIT_NODE': {
         const nextExit = String(msg.exitNode || '').trim();
         if (lastBootCfg) lastBootCfg.exitNode = nextExit;
         if (tsClient && nextExit) {
           log(`[outer] Switching Exit Node to: ${nextExit}`);
           tsClient.setExitNode(nextExit);
-          innerStartPendingForExit = true;
           if (innerStarted) {
             innerStarted = false;
           }
-          // If already usable, start inner right away
+          // If already usable, boot guest (if needed) and start inner right away
           const st = tsClient.status?.();
-          if (mux && !innerStarted && !innerStarting && st?.state === 'running' && st?.exitNode?.usable) {
-            await startInnerTailscaled();
+          if (!innerStarting && !guestBooting && st?.state === 'running' && st?.exitNode?.usable) {
+            await ensureGuestAndStartInner();
           }
         }
         break;
@@ -728,7 +786,7 @@ self.addEventListener('message', async (ev: MessageEvent) => {
           if (msg.authKey !== undefined) lastBootCfg.innerAuthKey = msg.authKey || undefined;
           if (msg.strategy) lastBootCfg.strategy = msg.strategy;
         }
-        await startInnerTailscaled(msg.strategy);
+        await ensureGuestAndStartInner(msg.strategy);
         break;
       case 'RPC_REQUEST':
         await handleBufferedRequest(msg);

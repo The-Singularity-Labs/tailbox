@@ -3,7 +3,7 @@
 const BASE_PATH = new URL('./', self.location.href).pathname;
 const STREAM_PREFIX = `${BASE_PATH}__taildrive`;
 const PWA_CACHE = 'tailbox-pwa-v2';
-const ASSETS_CACHE = 'tailbox-assets-v3';
+const ASSETS_CACHE = 'tailbox-assets-v4';
 const PWA_ASSETS = [
   `${BASE_PATH}manifest.webmanifest?v=2`,
   `${BASE_PATH}icons/tailbox.svg?v=2`,
@@ -231,11 +231,16 @@ self.addEventListener('fetch', (event) => {
     }
   }
 
-  // Cache-first for content-hashed Vite assets (FFmpeg/unkernel Wasm, JS, CSS) and static rootfs image
+  // Cache-first for content-hashed Vite assets (FFmpeg/unkernel Wasm, JS, CSS) and static rootfs image.
+  // Bypass cache for Range requests so 206 partial-content reads on .erofs images never get a cached 200.
   if (
     url.pathname.startsWith(`${BASE_PATH}assets/`) ||
     (url.pathname.startsWith(`${BASE_PATH}images/`) && url.pathname.endsWith('.erofs'))
   ) {
+    if (req.headers.has('range')) {
+      event.respondWith(fetch(req).then(addIsolationHeaders));
+      return;
+    }
     event.respondWith(
       caches.open(ASSETS_CACHE).then(async (cache) => {
         const hit = await cache.match(req);
@@ -243,7 +248,7 @@ self.addEventListener('fetch', (event) => {
         const res = await fetch(req);
         if (res.ok && res.status === 200) {
           const isolated = addIsolationHeaders(res);
-          void cache.put(req, isolated.clone());
+          void cache.put(req, isolated.clone()).catch(() => undefined);
           return isolated;
         }
         return addIsolationHeaders(res);

@@ -20,7 +20,7 @@ import {
   wipeAndLogout,
 } from '../state/store.ts';
 import { svgEl } from './icons.ts';
-import { wipeoutLoaderTemplate } from './WipeoutSvg.ts';
+import { wipeoutSpinnerSvgTemplate } from './WipeoutSvg.ts';
 
 function step1Done(): boolean {
   return state.outerState === 'running';
@@ -422,21 +422,41 @@ export const ConnectionDrawer = () => html`
                   : 'Sign in with Tailscale'}
             </button>
             <div
-              style="${() => (state.booting && !state.outerAuthUrl ? 'display:block;' : 'display:none;')}"
+              class="wo-loader-wrap"
+              style="${() => (state.booting && !state.outerAuthUrl ? 'display:flex;' : 'display:none;')}"
             >
-              ${() =>
-                state.booting && !state.outerAuthUrl
-                  ? wipeoutLoaderTemplate('BOOTING TUNNEL', 'INITIALIZING LINUX WASM GUEST')
-                  : ''}
+              <div class="wo-loader" role="status" aria-live="polite">
+                ${wipeoutSpinnerSvgTemplate()}
+                <div class="wo-loader-label" data-testid="boot-stage-label">
+                  ${() =>
+                    state.outerState === 'needs-machine-auth'
+                      ? 'APPROVAL NEEDED'
+                      : state.outerState === 'connecting'
+                        ? 'CONNECTING RELAY'
+                        : 'SIGNING IN'}
+                </div>
+                <div class="wo-loader-sub" data-testid="boot-stage-detail">
+                  ${() => state.bootDetail || 'CONNECTING TO TAILSCALE'}
+                </div>
+              </div>
             </div>
             <button
               type="button"
               class="tac-btn"
               data-testid="btn-cancel-reconnect"
-              style="${() => (state.booting && state.outerStateBlob ? 'display:inline-flex;' : 'display:none;')}"
+              style="${() => (state.booting ? 'display:inline-flex;' : 'display:none;')}"
               @click="${() => cancelReconnect()}"
             >
               Cancel / Choose device
+            </button>
+            <button
+              type="button"
+              class="tac-btn danger"
+              data-testid="btn-step1-signout"
+              style="${() => (state.outerStateBlob ? 'display:inline-flex;' : 'display:none;')}"
+              @click="${() => void wipeAndLogout()}"
+            >
+              Sign out
             </button>
           </div>
 
@@ -518,11 +538,24 @@ export const ConnectionDrawer = () => html`
               <div class="tac-callout-url tac-mono">${() => state.innerAuthUrl}</div>
             </div>
             <div
-              class="tac-banner"
-              style="${() => (!state.innerAuthUrl ? 'display:block;' : 'display:none;')}"
+              class="wo-loader-wrap"
+              style="${() => (!state.innerAuthUrl ? 'display:flex;' : 'display:none;')}"
             >
-              <wa-spinner style="font-size:13px;vertical-align:middle;margin-right:6px;"></wa-spinner>
-              Preparing secure folder access (${() => state.innerState})...
+              <div class="wo-loader" role="status" aria-live="polite">
+                ${wipeoutSpinnerSvgTemplate()}
+                <div class="wo-loader-label" data-testid="guest-stage-label">
+                  ${() => (state.bootStage.startsWith('guest-') ? 'BOOTING GUEST' : 'UNLOCKING FILES')}
+                </div>
+                <div class="wo-loader-sub" data-testid="guest-stage-detail">
+                  ${() => state.bootDetail || `Preparing secure folder access (${state.innerState})...`}
+                </div>
+                <div class="wo-loader-progress-track">
+                  <div
+                    class="${() => `wo-loader-progress-fill ${state.bootPercent === null ? 'indeterminate' : ''}`}"
+                    style="${() => (state.bootPercent !== null ? `width:${state.bootPercent}%;` : 'width:38%;')}"
+                  ></div>
+                </div>
+              </div>
             </div>
             <div
               class="tac-banner err"

@@ -127,6 +127,19 @@ export function wipeoutLoaderMarkup(label = 'LOADING', sub = ''): string {
   );
 }
 
+const SPINNER_SVG_STRINGS = [
+  `<svg class="wo-loader-svg" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">` +
+    `<polygon class="wo-ring wo-ring-1" points="60,8 104,32 104,88 60,112 16,88 16,32"></polygon>` +
+    `<polygon class="wo-ring wo-ring-2" points="60,22 92,40 92,80 60,98 28,80 28,40"></polygon>` +
+    `<polygon class="wo-ring wo-ring-3" points="60,36 80,48 80,72 60,84 40,72 40,48"></polygon>` +
+    `<polyline class="wo-chev wo-chev-1" points="48,54 60,44 72,54"></polyline>` +
+    `<polyline class="wo-chev wo-chev-2" points="48,66 60,56 72,66"></polyline>` +
+    `<polyline class="wo-chev wo-chev-3" points="48,78 60,68 72,78"></polyline>` +
+    `</svg>`,
+];
+
+export const wipeoutSpinnerSvgTemplate = (): ArrowTemplate => html(SPINNER_SVG_STRINGS);
+
 const loaderTemplateCache = new Map<string, string[]>();
 
 export function wipeoutLoaderTemplate(label = 'LOADING', sub = ''): ArrowTemplate {

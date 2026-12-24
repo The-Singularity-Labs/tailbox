@@ -17,6 +17,7 @@ unregisterIconLibrary('default');
 import { AppShell } from './ui/AppShell.ts';
 import { bindViewerHostLoop } from './ui/ViewerWell.ts';
 import {
+  checkWorkerHealthOnResume,
   dismissIndexPrompt,
   handlePopState,
   openDeepLink,
@@ -72,8 +73,13 @@ async function init(): Promise<void> {
   window.addEventListener('popstate', () => {
     void handlePopState();
   });
-  await restoreSavedSession();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      void checkWorkerHealthOnResume();
+    }
+  });
   await registerServiceWorker();
+  await restoreSavedSession();
 }
 
 void init();
