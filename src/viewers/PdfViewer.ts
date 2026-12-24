@@ -1,5 +1,6 @@
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
-import { createWipeoutLoader } from '../ui/WipeoutSvg.ts';
+import { createWipeoutProgressLoader } from '../ui/WipeoutSvg.ts';
+import { formatCompactProgress } from './progress.ts';
 
 const MAX_PDF_BYTES = 80 * 1024 * 1024;
 
@@ -68,9 +69,11 @@ export const PdfViewerPlugin: FileViewerPlugin = {
 
     bar.append(label, zoomOutBtn, zoomResetBtn, zoomInBtn, dlLink);
 
+    const abort = new AbortController();
+    const loader = createWipeoutProgressLoader('LOADING PDF', meta.name);
     const scroller = document.createElement('div');
     scroller.className = 'tac-pdf-scroll';
-    scroller.append(createWipeoutLoader('DECODING PDF', meta.name));
+    scroller.append(loader.el);
 
     root.append(bar, scroller);
     container.replaceChildren(root);
@@ -137,9 +140,15 @@ export const PdfViewerPlugin: FileViewerPlugin = {
     };
 
     const length = meta.size > 0 ? Math.min(meta.size, MAX_PDF_BYTES) : MAX_PDF_BYTES;
-    void Promise.all([getPdfJs(), bridge.readRange(0, length)])
+    const onProgress = (p: import('../transport/types.ts').DownloadProgress) => {
+      if (disposed) return;
+      loader.setProgress(p);
+      label.textContent = `PDF // ${formatCompactProgress(p)}`;
+    };
+    void Promise.all([getPdfJs(), bridge.readRange(0, length, { signal: abort.signal, onProgress })])
       .then(async ([pdfjs, bytes]) => {
         if (disposed) return;
+        loader.setPhase('DECODING PDF', 'Rendering pages...');
         const loadingTask = pdfjs.getDocument({ data: new Uint8Array(bytes) });
         activeTask = loadingTask;
         const doc = await loadingTask.promise;
@@ -162,6 +171,7 @@ export const PdfViewerPlugin: FileViewerPlugin = {
 
     return () => {
       disposed = true;
+      abort.abort();
       renderGeneration++;
       pdfDoc = null;
       if (activeTask) {

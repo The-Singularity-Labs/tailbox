@@ -11,6 +11,19 @@ export interface TaildriveEntry {
   access?: 'ro' | 'rw' | 'unknown';
 }
 
+export interface DownloadProgress {
+  loadedBytes: number;
+  totalBytes: number;
+  bytesPerSec: number;
+  percent: number | null;
+  etaSeconds: number | null;
+}
+
+export interface ReadRangeOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: DownloadProgress) => void;
+}
+
 export interface UploadOptions {
   contentType?: string;
   ifMatch?: string;
@@ -29,7 +42,12 @@ export interface RawHttpResponse {
 export interface TaildriveTransport {
   listDirectory(path: string, signal?: AbortSignal): Promise<TaildriveEntry[]>;
   stat(path: string, signal?: AbortSignal): Promise<TaildriveEntry>;
-  readRange(path: string, offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
+  readRange(
+    path: string,
+    offset: number,
+    length: number,
+    signalOrOpts?: AbortSignal | ReadRangeOptions,
+  ): Promise<Uint8Array>;
   uploadStream(
     path: string,
     stream: ReadableStream<Uint8Array>,

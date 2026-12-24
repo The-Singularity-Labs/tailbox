@@ -18,6 +18,7 @@ import {
   navigateTo,
   navigateUp,
   openDeepLink,
+  openExitNodePicker,
   openFileTab,
   renameEntry,
   runUnifiedSearch,
@@ -684,6 +685,20 @@ export const FileTable = () => html`
         style="${() => (state.activeTagFilters.length > 0 ? 'display:inline-flex;' : 'display:none;')}"
         @click="${() => clearActiveTagFilters()}"
       >Clear ×</button>
+    </div>
+
+    <div
+      class="tac-banner warn"
+      data-testid="banner-exit-offline"
+      style="${() => (state.outerState === 'running' && !state.outerExitUsable ? 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' : 'display:none;')}"
+    >
+      <span>${() => `Home device ${state.exitNode ? `(${state.exitNode}) ` : ''}is unavailable${state.outerExitReason ? `: ${state.outerExitReason}` : ''}.`}</span>
+      <button
+        type="button"
+        class="tac-btn tac-btn-xs primary"
+        data-testid="btn-banner-switch-exit"
+        @click="${() => openExitNodePicker()}"
+      >Choose another device</button>
     </div>
 
     ${() =>

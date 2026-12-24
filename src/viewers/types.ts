@@ -1,3 +1,5 @@
+import type { ReadRangeOptions } from '../transport/types.ts';
+
 export interface FileMetadataDTO {
   path: string;
   name: string;
@@ -10,7 +12,7 @@ export interface FileMetadataDTO {
 
 export interface FileAccessBridge {
   stat(): Promise<FileMetadataDTO>;
-  readRange(offset: number, length: number): Promise<Uint8Array>;
+  readRange(offset: number, length: number, opts?: ReadRangeOptions): Promise<Uint8Array>;
   readText(maxBytes?: number): Promise<{ text: string; truncated: boolean }>;
   getStreamUrl(opts?: { download?: boolean }): string;
 }

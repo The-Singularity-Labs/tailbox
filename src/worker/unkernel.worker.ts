@@ -209,6 +209,7 @@ let innerStartPendingForExit = false;
 
 const activeUploads = new Map<string, () => void>();
 const activeSwStreams = new Map<string, () => void>();
+const activeRpcs = new Map<string, () => void>();
 
 function post(msg: unknown, transfer?: Transferable[]): void {
   if (transfer && transfer.length > 0) {
@@ -408,6 +409,18 @@ async function boot(cfg: WorkerBootConfig): Promise<void> {
       log(`[worker] Outer Hop connected (${st.addresses?.[0] ?? ''}) via ${activeExit}`);
       break;
     }
+    if (
+      st?.state === 'running' &&
+      !st?.exitNode?.usable &&
+      (Boolean(st?.exitNode?.reason) || i >= 8)
+    ) {
+      log(
+        `[worker] Configured Exit Node (${lastBootCfg?.exitNode || activeExit}) is unavailable (${st?.exitNode?.reason || 'offline'}); waiting for user to select another Exit Node.`,
+      );
+      innerStartPendingForExit = true;
+      post({ type: 'OUTER_WAITING_EXIT' });
+      return;
+    }
     if (innerStarted || innerStarting) return;
     await new Promise((r) => setTimeout(r, 500));
   }
@@ -418,6 +431,7 @@ async function boot(cfg: WorkerBootConfig): Promise<void> {
   } else {
     innerStartPendingForExit = true;
     log('[worker] Outer Hop still waiting for authentication or usable Exit Node.');
+    post({ type: 'OUTER_WAITING_EXIT' });
   }
 }
 
@@ -433,6 +447,8 @@ async function shutdown(): Promise<void> {
   activeUploads.clear();
   for (const [, cancel] of activeSwStreams) cancel();
   activeSwStreams.clear();
+  for (const [, cancel] of activeRpcs) cancel();
+  activeRpcs.clear();
   mux?.close();
   mux = null;
   if (vm) {
@@ -459,6 +475,7 @@ async function handleBufferedRequest(msg: {
   path: string;
   headers?: Record<string, string>;
   body?: ArrayBuffer | null;
+  reportProgress?: boolean;
 }): Promise<void> {
   if (!mux) {
     post({ type: 'RPC_ERROR', reqId: msg.reqId, status: 503, message: 'Double-Hop tunnel not booted yet' });
@@ -467,17 +484,47 @@ async function handleBufferedRequest(msg: {
   const hasBody = Boolean(msg.body && msg.body.byteLength > 0);
   const chunks: Uint8Array[] = [];
   let respHead: RespHeadDTO | null = null;
+  const startedAt = performance.now();
+  let loadedBytes = 0;
+  let totalBytes = 0;
+  let lastProgressAt = 0;
 
   const stream = mux.openStream(
     { method: msg.method, path: msg.path, headers: msg.headers },
     {
       onHead: (h) => {
         respHead = h;
+        totalBytes = Number.parseInt(h.headers?.['content-length'] || '0', 10) || 0;
+        if (msg.reportProgress) {
+          post({
+            type: 'RPC_PROGRESS',
+            reqId: msg.reqId,
+            loadedBytes: 0,
+            totalBytes,
+            bytesPerSec: 0,
+          });
+        }
       },
       onChunk: (c) => {
         chunks.push(c);
+        loadedBytes += c.byteLength;
+        if (msg.reportProgress) {
+          const now = performance.now();
+          if (now - lastProgressAt >= 100 || (totalBytes > 0 && loadedBytes >= totalBytes)) {
+            lastProgressAt = now;
+            const elapsed = Math.max((now - startedAt) / 1000, 0.001);
+            post({
+              type: 'RPC_PROGRESS',
+              reqId: msg.reqId,
+              loadedBytes,
+              totalBytes,
+              bytesPerSec: loadedBytes / elapsed,
+            });
+          }
+        }
       },
       onEnd: () => {
+        activeRpcs.delete(msg.reqId);
         let total = 0;
         for (const c of chunks) total += c.byteLength;
         const merged = new Uint8Array(total);
@@ -499,16 +546,19 @@ async function handleBufferedRequest(msg: {
         );
       },
       onError: (err) => {
+        activeRpcs.delete(msg.reqId);
         post({ type: 'RPC_ERROR', reqId: msg.reqId, status: 502, message: `${err.code}: ${err.message}` });
       },
     },
     hasBody,
   );
+  activeRpcs.set(msg.reqId, stream.cancel);
 
   if (hasBody && msg.body) {
     try {
       await stream.writeChunk(new Uint8Array(msg.body), true);
     } catch (e) {
+      activeRpcs.delete(msg.reqId);
       stream.cancel();
       post({ type: 'RPC_ERROR', reqId: msg.reqId, status: 502, message: String(e) });
     }
@@ -661,6 +711,9 @@ self.addEventListener('message', async (ev: MessageEvent) => {
           log(`[outer] Switching Exit Node to: ${nextExit}`);
           tsClient.setExitNode(nextExit);
           innerStartPendingForExit = true;
+          if (innerStarted) {
+            innerStarted = false;
+          }
           // If already usable, start inner right away
           const st = tsClient.status?.();
           if (mux && !innerStarted && !innerStarting && st?.state === 'running' && st?.exitNode?.usable) {
@@ -680,6 +733,14 @@ self.addEventListener('message', async (ev: MessageEvent) => {
       case 'RPC_REQUEST':
         await handleBufferedRequest(msg);
         break;
+      case 'RPC_CANCEL': {
+        const cancel = activeRpcs.get(msg.reqId);
+        if (cancel) {
+          activeRpcs.delete(msg.reqId);
+          cancel();
+        }
+        break;
+      }
       case 'UPLOAD_START':
         await handleUploadStart(msg);
         break;

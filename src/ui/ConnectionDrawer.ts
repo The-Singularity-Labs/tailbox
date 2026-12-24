@@ -4,6 +4,7 @@ import {
   bootDoubleHop,
   buildFullSearchIndex,
   cancelBuildSearchIndex,
+  cancelReconnect,
   clearLocalSearchIndex,
   discoverIndexableShares,
   exportSearchIndexFile,
@@ -35,9 +36,19 @@ function step3Done(): boolean {
 
 function activeStep(): 1 | 2 | 3 {
   if (!step1Done()) return 1;
-  if (!step2Done()) return 2;
+  if (state.exitNodePickerForced || !step2Done()) return 2;
   return 3;
 }
+
+function syncExitDeviceClasses(): void {
+  if (typeof document === 'undefined') return;
+  const nodes = document.querySelectorAll<HTMLElement>('[data-testid="exit-device-list"] [data-exit-target]');
+  for (const el of nodes) {
+    el.classList.toggle('selected', el.dataset.exitTarget === state.exitNode);
+  }
+}
+
+state.$on('exitNode', syncExitDeviceClasses);
 
 export const ConnectionDrawer = () => html`
   <div
@@ -45,8 +56,9 @@ export const ConnectionDrawer = () => html`
     aria-label="Tailbox Setup"
     data-testid="drawer-connection"
     @click="${(e: Event) => {
-      if (e.target === e.currentTarget && state.quad100Ok) {
+      if (e.target === e.currentTarget) {
         state.connectionDrawerOpen = false;
+        state.exitNodePickerForced = false;
       }
     }}"
   >
@@ -59,8 +71,10 @@ export const ConnectionDrawer = () => html`
         <button
           class="tac-icon-btn"
           aria-label="Close"
+          data-testid="btn-close-connection"
           @click="${() => {
             state.connectionDrawerOpen = false;
+            state.exitNodePickerForced = false;
           }}"
         >
           ${svgEl('close', 16)}
@@ -100,9 +114,7 @@ export const ConnectionDrawer = () => html`
                 state.exitNodes.map((n) => {
                   const target = n.hostname || n.name;
                   const label = `${target} (${n.online === false ? 'Offline' : 'Online'})`;
-                  return html`<option value="${target}" selected="${() => state.exitNode === target}">${label}</option>`.key(
-                    String(n.id),
-                  );
+                  return html`<option value="${target}">${label}</option>`.key(String(n.id));
                 })}
             </select>
           </label>
@@ -322,7 +334,13 @@ export const ConnectionDrawer = () => html`
             <div class="${() => `tac-step-pill ${step1Done() ? 'done' : activeStep() === 1 ? 'active' : ''}`}">
               ${() => (step1Done() ? '✓' : '1.')} Sign in
             </div>
-            <div class="${() => `tac-step-pill ${step2Done() ? 'done' : activeStep() === 2 ? 'active' : ''}`}">
+            <div
+              class="${() => `tac-step-pill ${step2Done() ? 'done' : activeStep() === 2 ? 'active' : ''}`}"
+              style="cursor:pointer;"
+              @click="${() => {
+                if (step1Done()) state.exitNodePickerForced = true;
+              }}"
+            >
               ${() => (step2Done() ? '✓' : '2.')} Home device
             </div>
             <div class="${() => `tac-step-pill ${step3Done() ? 'done' : activeStep() === 3 ? 'active' : ''}`}">
@@ -411,6 +429,15 @@ export const ConnectionDrawer = () => html`
                   ? wipeoutLoaderTemplate('BOOTING TUNNEL', 'INITIALIZING LINUX WASM GUEST')
                   : ''}
             </div>
+            <button
+              type="button"
+              class="tac-btn"
+              data-testid="btn-cancel-reconnect"
+              style="${() => (state.booting && state.outerStateBlob ? 'display:inline-flex;' : 'display:none;')}"
+              @click="${() => cancelReconnect()}"
+            >
+              Cancel / Choose device
+            </button>
           </div>
 
           <div
@@ -421,27 +448,28 @@ export const ConnectionDrawer = () => html`
               Choose an online device on your Tailscale network (like your home Mac or router) so Tailbox can reach your files.
             </p>
             <div
+              class="tac-banner warn"
+              data-testid="exit-unavailable-banner"
+              style="${() => (Boolean(state.exitNode) && !state.outerExitUsable ? 'display:block;' : 'display:none;')}"
+            >
+              ${() =>
+                `${state.exitNode} is offline or unavailable${state.outerExitReason ? ` (${state.outerExitReason})` : ''}. Choose another online home device below.`}
+            </div>
+            <div
               class="tac-device-list"
               data-testid="exit-device-list"
               style="${() => (state.exitNodes.length > 0 ? 'display:flex;' : 'display:none;')}"
             >
-              ${() =>
-                state.exitNodes.map((n) => {
+              ${() => {
+                const sorted = [...state.exitNodes].sort(
+                  (a, b) => Number(a.online === false) - Number(b.online === false),
+                );
+                return sorted.map((n) => {
                   const target = n.hostname || n.name;
                   const online = n.online !== false;
-                  return html`
-                    <button
-                      class="${() => `tac-device-btn ${state.exitNode === target ? 'selected' : ''}`}"
-                      @click="${() => applyExitNode(target, { fromUserGesture: true })}"
-                    >
-                      <span>${target}</span>
-                      <span class="tac-device-meta">
-                        <span class="${online ? 'tac-dot ok' : 'tac-dot'}"></span>
-                        <span>${online ? 'Online' : 'Offline'}</span>
-                      </span>
-                    </button>
-                  `.key(String(n.id));
-                })}
+                  return html`<button type="button" class="${`tac-device-btn ${state.exitNode === target ? 'selected' : ''}`}" data-exit-target="${target}" data-testid="${`exit-device-${target}`}" @click="${() => applyExitNode(target, { fromUserGesture: true })}"><span>${target}</span><span class="tac-device-meta"><span class="${online ? 'tac-dot ok' : 'tac-dot'}"></span><span>${online ? 'Online' : 'Offline'}</span></span></button>`.key(String(n.id));
+                });
+              }}
             </div>
             <div
               class="tac-banner warn"
@@ -451,6 +479,15 @@ export const ConnectionDrawer = () => html`
               No Exit Nodes are advertised on your tailnet yet. On the machine hosting your Taildrive share, run
               <code class="tac-mono">tailscale set --advertise-exit-node</code> and approve it in Tailscale Admin
               (Mullvad exit nodes are not supported in browser mode).
+            </div>
+            <div class="tac-row" style="justify-content:flex-end;">
+              <button
+                type="button"
+                class="tac-btn danger"
+                @click="${() => void wipeAndLogout()}"
+              >
+                Sign out
+              </button>
             </div>
           </div>
 
@@ -493,9 +530,21 @@ export const ConnectionDrawer = () => html`
             >
               ${() => state.quad100Error}
             </div>
-            <button class="tac-btn" @click="${() => retryInnerLogin()}">
-              Try again
-            </button>
+            <div class="tac-row" style="gap:8px;flex-wrap:wrap;">
+              <button class="tac-btn" @click="${() => retryInnerLogin()}">
+                Try again
+              </button>
+              <button
+                type="button"
+                class="tac-btn"
+                data-testid="btn-step3-change-exit"
+                @click="${() => {
+                  state.exitNodePickerForced = true;
+                }}"
+              >
+                Change home device
+              </button>
+            </div>
           </div>
 
           <div

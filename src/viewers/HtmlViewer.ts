@@ -1,5 +1,6 @@
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
-import { createWipeoutLoader } from '../ui/WipeoutSvg.ts';
+import { createWipeoutProgressLoader } from '../ui/WipeoutSvg.ts';
+import { formatCompactProgress } from './progress.ts';
 
 const MAX_HTML_BYTES = 60 * 1024 * 1024;
 const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
@@ -59,12 +60,14 @@ export const HtmlViewerPlugin: FileViewerPlugin = {
     exitFsBtn.textContent = 'Exit Full Screen';
     exitFsBtn.style.display = 'none';
 
+    const abort = new AbortController();
+    const loader = createWipeoutProgressLoader('LOADING HTML', meta.name);
     const stage = document.createElement('div');
     stage.style.flex = '1';
     stage.style.minHeight = '0';
     stage.style.display = 'flex';
     stage.style.flexDirection = 'column';
-    stage.append(createWipeoutLoader('LOADING HTML', meta.name));
+    stage.append(loader.el);
 
     root.append(bar, exitFsBtn, stage);
     container.replaceChildren(root);
@@ -180,7 +183,14 @@ export const HtmlViewerPlugin: FileViewerPlugin = {
     truncated = meta.size > MAX_HTML_BYTES;
 
     void bridge
-      .readRange(0, readLen)
+      .readRange(0, readLen, {
+        signal: abort.signal,
+        onProgress: (p) => {
+          if (disposed) return;
+          loader.setProgress(p);
+          label.textContent = `HTML // ${formatCompactProgress(p)}`;
+        },
+      })
       .then((bytes) => {
         if (disposed) return;
         rawBytes = bytes;
@@ -194,6 +204,7 @@ export const HtmlViewerPlugin: FileViewerPlugin = {
 
     return () => {
       disposed = true;
+      abort.abort();
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       window.removeEventListener('keydown', onKeyDown, true);
       if (document.fullscreenElement === root) {

@@ -1,4 +1,5 @@
 import { html, type ArrowTemplate } from '@arrow-js/core';
+import { formatProgressSummary, type DownloadProgress } from '../viewers/progress.ts';
 import { state } from '../state/store.ts';
 
 let lastNavKey = '';
@@ -143,6 +144,61 @@ export function createWipeoutLoader(label = 'LOADING', sub = ''): HTMLElement {
   wrap.className = 'wo-loader-wrap';
   wrap.innerHTML = wipeoutLoaderMarkup(label, sub);
   return wrap;
+}
+
+export interface WipeoutProgressLoader {
+  el: HTMLElement;
+  setProgress: (p: DownloadProgress) => void;
+  setPhase: (label: string, sub?: string) => void;
+}
+
+export function createWipeoutProgressLoader(label = 'LOADING', sub = ''): WipeoutProgressLoader {
+  const el = createWipeoutLoader(label, sub);
+  const inner = el.querySelector('.wo-loader');
+  const labelEl = el.querySelector('.wo-loader-label') as HTMLElement | null;
+  let subEl = el.querySelector('.wo-loader-sub') as HTMLElement | null;
+
+  const track = document.createElement('div');
+  track.className = 'wo-loader-progress-track';
+  const fill = document.createElement('div');
+  fill.className = 'wo-loader-progress-fill indeterminate';
+  fill.setAttribute('data-testid', 'viewer-progress-bar');
+  fill.style.width = '0%';
+  track.append(fill);
+
+  const telemetry = document.createElement('div');
+  telemetry.className = 'wo-loader-telemetry tac-mono';
+  telemetry.setAttribute('data-testid', 'viewer-progress-text');
+  telemetry.textContent = 'Connecting...';
+
+  inner?.append(track, telemetry);
+
+  return {
+    el,
+    setProgress(p: DownloadProgress) {
+      if (p.percent !== null) {
+        fill.classList.remove('indeterminate');
+        fill.style.width = `${Math.max(0, Math.min(100, p.percent))}%`;
+      } else {
+        fill.classList.add('indeterminate');
+      }
+      telemetry.textContent = formatProgressSummary(p);
+    },
+    setPhase(nextLabel: string, nextSub?: string) {
+      if (labelEl) labelEl.textContent = nextLabel;
+      if (nextSub !== undefined) {
+        if (!subEl && inner) {
+          subEl = document.createElement('div');
+          subEl.className = 'wo-loader-sub';
+          inner.insertBefore(subEl, track);
+        }
+        if (subEl) subEl.textContent = nextSub;
+      }
+      fill.classList.remove('indeterminate');
+      fill.style.width = '100%';
+      telemetry.textContent = nextSub || nextLabel;
+    },
+  };
 }
 
 const scanRowCache = new Map<number, string[]>();

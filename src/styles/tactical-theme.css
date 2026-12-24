@@ -1293,7 +1293,11 @@ wa-split-panel::part(divider):hover {
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding:
+    calc(16px + env(safe-area-inset-top, 0px))
+    calc(16px + env(safe-area-inset-right, 0px))
+    calc(16px + env(safe-area-inset-bottom, 0px))
+    calc(16px + env(safe-area-inset-left, 0px));
 }
 
 .tac-modal-backdrop.open {
@@ -1302,7 +1306,7 @@ wa-split-panel::part(divider):hover {
 
 .tac-modal-card {
   width: min(460px, 100%);
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   background: var(--tac-bg-panel);
   border: 1px solid var(--tac-border-strong);
   border-radius: 16px;
@@ -1337,6 +1341,9 @@ wa-split-panel::part(divider):hover {
 .tac-modal-body {
   padding: 18px 20px 20px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1401,6 +1408,9 @@ wa-split-panel::part(divider):hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .tac-device-btn {
@@ -2798,5 +2808,43 @@ html.wa-dark .wo-wire-gate polyline {
 @media (max-width: 900px) {
   .tac-only-mobile {
     display: inline-flex;
+  }
+}
+
+.wo-loader-progress-track {
+  width: min(280px, 80%);
+  height: 4px;
+  margin-top: 10px;
+  background: var(--tac-border-subtle);
+  overflow: hidden;
+  position: relative;
+}
+
+.wo-loader-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--tac-accent-primary), #68b5ca);
+  transition: width 120ms linear;
+}
+
+.wo-loader-progress-fill.indeterminate {
+  width: 38% !important;
+  animation: wo-progress-sweep 1.2s ease-in-out infinite;
+}
+
+.wo-loader-telemetry {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--tac-text-secondary);
+  text-align: center;
+  max-width: min(320px, 90%);
+  word-break: break-word;
+}
+
+@keyframes wo-progress-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(280%);
   }
 }

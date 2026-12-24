@@ -1,4 +1,5 @@
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
+import { formatCompactProgress } from './progress.ts';
 
 const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
 const MAX_BLOB_FALLBACK = 25 * 1024 * 1024;
@@ -16,6 +17,7 @@ export const ImageViewerPlugin: FileViewerPlugin = {
     let disposed = false;
     let triedFallback = false;
     let objectUrl = '';
+    const abort = new AbortController();
     let scale = 1;
     let tx = 0;
     let ty = 0;
@@ -64,7 +66,12 @@ export const ImageViewerPlugin: FileViewerPlugin = {
         info.textContent = 'Retrying image load...';
         const length = Math.min(meta.size > 0 ? meta.size : MAX_BLOB_FALLBACK, MAX_BLOB_FALLBACK);
         void bridge
-          .readRange(0, length)
+          .readRange(0, length, {
+            signal: abort.signal,
+            onProgress: (p) => {
+              if (!disposed) info.textContent = `Loading ${formatCompactProgress(p)}`;
+            },
+          })
           .then((bytes) => {
             if (disposed) return;
             const ext = meta.name.split('.').pop()?.toLowerCase() ?? '';
@@ -125,6 +132,7 @@ export const ImageViewerPlugin: FileViewerPlugin = {
 
     return () => {
       disposed = true;
+      abort.abort();
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       if (objectUrl) URL.revokeObjectURL(objectUrl);

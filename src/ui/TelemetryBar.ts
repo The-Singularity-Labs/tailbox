@@ -4,6 +4,7 @@ import { svgEl } from './icons.ts';
 
 function statusText(): string {
   if (state.quad100Ok) return 'Connected';
+  if (state.outerState === 'running' && !state.outerExitUsable) return 'Pick device';
   if (state.outerState === 'running' || state.innerAuthUrl || state.outerAuthUrl) return 'Finish setup';
   if (state.booting || state.outerState === 'connecting') return 'Connecting...';
   return 'Not signed in';

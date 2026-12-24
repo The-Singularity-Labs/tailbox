@@ -1,4 +1,4 @@
-import { TaildriveEntry, TaildriveHttpError, TaildriveTransport, UploadOptions } from './types.ts';
+import { ReadRangeOptions, TaildriveEntry, TaildriveHttpError, TaildriveTransport, UploadOptions } from './types.ts';
 
 export function normalizePath(p: string): string {
   if (!p || p === '/') return '/';
@@ -393,10 +393,30 @@ export class MockWebDavTransport implements TaildriveTransport {
     throw new TaildriveHttpError(404, norm);
   }
 
-  async readRange(p: string, offset: number, length: number): Promise<Uint8Array> {
+  async readRange(
+    p: string,
+    offset: number,
+    length: number,
+    signalOrOpts?: AbortSignal | ReadRangeOptions,
+  ): Promise<Uint8Array> {
+    const signal = signalOrOpts instanceof AbortSignal ? signalOrOpts : signalOrOpts?.signal;
+    const onProgress = signalOrOpts instanceof AbortSignal ? undefined : signalOrOpts?.onProgress;
+    if (signal?.aborted) {
+      throw new DOMException('Request aborted', 'AbortError');
+    }
     const norm = normalizePath(p);
     const data = await this.ensureMockFixture(norm);
-    return data.slice(offset, offset + length);
+    const slice = data.slice(offset, offset + length);
+    if (onProgress) {
+      onProgress({
+        loadedBytes: slice.byteLength,
+        totalBytes: slice.byteLength,
+        bytesPerSec: Math.max(slice.byteLength * 10, 1024),
+        percent: 100,
+        etaSeconds: 0,
+      });
+    }
+    return slice;
   }
 
   async uploadStream(

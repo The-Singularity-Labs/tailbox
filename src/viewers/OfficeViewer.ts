@@ -1,5 +1,7 @@
 import DOMPurify from 'dompurify';
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
+import { createWipeoutProgressLoader } from '../ui/WipeoutSvg.ts';
+import { formatCompactProgress, type DownloadProgress } from './progress.ts';
 
 const DOCX_EXTS = new Set(['docx']);
 const SHEET_EXTS = new Set(['xlsx', 'xls', 'ods']);
@@ -42,13 +44,16 @@ export const DocxViewerPlugin: FileViewerPlugin = {
 
     const wrap = document.createElement('div');
     wrap.className = 'tac-office-wrap';
+    const loader = createWipeoutProgressLoader('LOADING DOCUMENT', meta.name);
     const host = document.createElement('div');
     host.className = 'tac-docx-host';
     host.setAttribute('data-testid', 'docx-host');
-    wrap.append(host);
+    wrap.append(loader.el, host);
 
     root.append(bar, wrap);
     container.replaceChildren(root);
+
+    const abort = new AbortController();
 
     const applyZoom = () => {
       host.style.transform = zoom === 1 ? '' : `scale(${zoom})`;
@@ -70,11 +75,20 @@ export const DocxViewerPlugin: FileViewerPlugin = {
 
     void (async () => {
       try {
+        const onProgress = (p: DownloadProgress) => {
+          if (disposed) return;
+          loader.setProgress(p);
+          label.textContent = `Loading ${formatCompactProgress(p)}`;
+        };
         const [{ renderAsync }, bytes] = await Promise.all([
           import('docx-preview'),
-          bridge.readRange(0, meta.size > 0 ? meta.size : 40 * 1024 * 1024),
+          bridge.readRange(0, meta.size > 0 ? meta.size : 40 * 1024 * 1024, {
+            signal: abort.signal,
+            onProgress,
+          }),
         ]);
         if (disposed) return;
+        loader.el.remove();
         await renderAsync(new Uint8Array(bytes).buffer, host, undefined, {
           inWrapper: true,
           ignoreWidth: false,
@@ -90,6 +104,7 @@ export const DocxViewerPlugin: FileViewerPlugin = {
 
     return () => {
       disposed = true;
+      abort.abort();
     };
   },
 };
@@ -127,17 +142,30 @@ export const SpreadsheetViewerPlugin: FileViewerPlugin = {
     const wrap = document.createElement('div');
     wrap.className = 'tac-office-wrap tac-sheet-wrap';
     wrap.setAttribute('data-testid', 'sheet-host');
+    const loader = createWipeoutProgressLoader('LOADING SPREADSHEET', meta.name);
+    wrap.append(loader.el);
 
     root.append(bar, wrap);
     container.replaceChildren(root);
 
+    const abort = new AbortController();
+
     void (async () => {
       try {
+        const onProgress = (p: DownloadProgress) => {
+          if (disposed) return;
+          loader.setProgress(p);
+          info.textContent = `Loading ${formatCompactProgress(p)}`;
+        };
         const [XLSX, bytes] = await Promise.all([
           import('xlsx'),
-          bridge.readRange(0, meta.size > 0 ? meta.size : 40 * 1024 * 1024),
+          bridge.readRange(0, meta.size > 0 ? meta.size : 40 * 1024 * 1024, {
+            signal: abort.signal,
+            onProgress,
+          }),
         ]);
         if (disposed) return;
+        loader.el.remove();
 
         const wb = XLSX.read(new Uint8Array(bytes), { type: 'array' });
         const names = wb.SheetNames || [];
@@ -179,6 +207,7 @@ export const SpreadsheetViewerPlugin: FileViewerPlugin = {
 
     return () => {
       disposed = true;
+      abort.abort();
     };
   },
 };
@@ -210,21 +239,33 @@ export const PptxViewerPlugin: FileViewerPlugin = {
 
     const wrap = document.createElement('div');
     wrap.className = 'tac-office-wrap tac-pptx-wrap';
+    const loader = createWipeoutProgressLoader('LOADING PRESENTATION', meta.name);
     const host = document.createElement('div');
     host.className = 'tac-pptx-host';
     host.setAttribute('data-testid', 'pptx-host');
-    wrap.append(host);
+    wrap.append(loader.el, host);
 
     root.append(bar, wrap);
     container.replaceChildren(root);
 
+    const abort = new AbortController();
+
     void (async () => {
       try {
+        const onProgress = (p: DownloadProgress) => {
+          if (disposed) return;
+          loader.setProgress(p);
+          label.textContent = `Loading ${formatCompactProgress(p)}`;
+        };
         const [{ init }, bytes] = await Promise.all([
           import('pptx-preview'),
-          bridge.readRange(0, meta.size > 0 ? meta.size : 40 * 1024 * 1024),
+          bridge.readRange(0, meta.size > 0 ? meta.size : 40 * 1024 * 1024, {
+            signal: abort.signal,
+            onProgress,
+          }),
         ]);
         if (disposed) return;
+        loader.el.remove();
 
         const w = Math.max(320, Math.min(960, wrap.clientWidth - 24 || 800));
         const h = Math.round((w * 9) / 16);
@@ -240,6 +281,7 @@ export const PptxViewerPlugin: FileViewerPlugin = {
 
     return () => {
       disposed = true;
+      abort.abort();
     };
   },
 };

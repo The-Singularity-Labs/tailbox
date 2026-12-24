@@ -8,18 +8,30 @@ import {
 } from './webdav.ts';
 import {
   TaildriveHttpError,
+  type DownloadProgress,
   type RawHttpResponse,
+  type ReadRangeOptions,
   type TaildriveEntry,
   type TaildriveTransport,
   type UploadOptions,
 } from './types.ts';
+import { createProgressTracker, type ProgressTracker } from '../viewers/progress.ts';
 
 const textDecoder = new TextDecoder();
 
 export class UnkernelVsockTransport implements TaildriveTransport {
   private worker: Worker;
   private sessionToken: string;
-  private pending = new Map<string, { resolve: (r: RawHttpResponse) => void; reject: (e: Error) => void }>();
+  private pending = new Map<
+    string,
+    {
+      resolve: (r: RawHttpResponse) => void;
+      reject: (e: Error) => void;
+      onProgress?: (p: DownloadProgress) => void;
+      expectedBytes?: number;
+      tracker?: ProgressTracker;
+    }
+  >();
   private swPorts = new Map<string, MessagePort>();
   private seq = 1;
 
@@ -32,15 +44,30 @@ export class UnkernelVsockTransport implements TaildriveTransport {
   private handleWorkerMessage = (ev: MessageEvent): void => {
     const m = ev.data;
     if (!m || typeof m !== 'object') return;
-    if (m.type === 'RPC_RESULT') {
+    if (m.type === 'RPC_PROGRESS') {
+      const w = this.pending.get(m.reqId);
+      if (w?.onProgress) {
+        if (!w.tracker) {
+          w.tracker = createProgressTracker(m.totalBytes || w.expectedBytes || 0);
+        }
+        w.onProgress(w.tracker.update(m.loadedBytes || 0, m.totalBytes || w.expectedBytes || 0));
+      }
+    } else if (m.type === 'RPC_RESULT') {
       const w = this.pending.get(m.reqId);
       if (w) {
         this.pending.delete(m.reqId);
+        const body = new Uint8Array(m.body);
+        if (w.onProgress) {
+          if (!w.tracker) {
+            w.tracker = createProgressTracker(w.expectedBytes || body.byteLength);
+          }
+          w.onProgress(w.tracker.update(body.byteLength, body.byteLength));
+        }
         w.resolve({
           status: m.status,
           statusText: m.statusText,
           headers: m.headers ?? {},
-          body: new Uint8Array(m.body),
+          body,
         });
       }
     } else if (m.type === 'RPC_ERROR') {
@@ -103,13 +130,15 @@ export class UnkernelVsockTransport implements TaildriveTransport {
     headers: Record<string, string> = {},
     body?: Uint8Array,
     signal?: AbortSignal,
+    onProgress?: (p: DownloadProgress) => void,
+    expectedBytes?: number,
   ): Promise<RawHttpResponse> {
     const isIdempotent = ['GET', 'HEAD', 'PROPFIND', 'OPTIONS'].includes(method.toUpperCase());
     const maxAttempts = isIdempotent ? 2 : 1;
     let lastErr: unknown;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        return await this.rawRequestOnce(method, path, headers, body, signal);
+        return await this.rawRequestOnce(method, path, headers, body, signal, onProgress, expectedBytes);
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
@@ -129,12 +158,15 @@ export class UnkernelVsockTransport implements TaildriveTransport {
     headers: Record<string, string> = {},
     body?: Uint8Array,
     signal?: AbortSignal,
+    onProgress?: (p: DownloadProgress) => void,
+    expectedBytes?: number,
   ): Promise<RawHttpResponse> {
     const reqId = `rpc-${this.seq++}`;
     const encPath = encodeTaildriveHref(path);
     return new Promise((resolve, reject) => {
       const onAbort = () => {
         this.pending.delete(reqId);
+        this.worker.postMessage({ type: 'RPC_CANCEL', reqId });
         reject(new DOMException('Request aborted', 'AbortError'));
       };
       if (signal?.aborted) {
@@ -143,6 +175,8 @@ export class UnkernelVsockTransport implements TaildriveTransport {
       }
       signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(reqId, {
+        onProgress,
+        expectedBytes,
         resolve: (r) => {
           signal?.removeEventListener('abort', onAbort);
           resolve(r);
@@ -161,6 +195,7 @@ export class UnkernelVsockTransport implements TaildriveTransport {
           path: encPath,
           headers,
           body: copy?.buffer ?? null,
+          reportProgress: Boolean(onProgress),
         },
         copy ? [copy.buffer] : [],
       );
@@ -207,9 +242,24 @@ export class UnkernelVsockTransport implements TaildriveTransport {
     throw new TaildriveHttpError(headRes.status || res.status || 404, norm);
   }
 
-  async readRange(p: string, offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
+  async readRange(
+    p: string,
+    offset: number,
+    length: number,
+    signalOrOpts?: AbortSignal | ReadRangeOptions,
+  ): Promise<Uint8Array> {
+    const signal = signalOrOpts instanceof AbortSignal ? signalOrOpts : signalOrOpts?.signal;
+    const onProgress = signalOrOpts instanceof AbortSignal ? undefined : signalOrOpts?.onProgress;
     const end = Math.max(offset, offset + length - 1);
-    const res = await this.rawRequest('GET', p, { Range: `bytes=${offset}-${end}` }, undefined, signal);
+    const res = await this.rawRequest(
+      'GET',
+      p,
+      { Range: `bytes=${offset}-${end}` },
+      undefined,
+      signal,
+      onProgress,
+      length > 0 ? length : undefined,
+    );
     if (res.status !== 206 && res.status !== 200) {
       throw new TaildriveHttpError(res.status, p);
     }

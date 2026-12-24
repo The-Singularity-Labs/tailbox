@@ -535,3 +535,48 @@ test('First-load index prompt shows once even when an existing index meta is pre
   await expect(page.getByTestId('entry-table')).toContainText('taildrive.test');
   await expect(page.getByTestId('modal-index-prompt')).not.toHaveClass(/open/);
 });
+
+test('PWA mobile (390x844): unavailable saved exit node lets user navigate UI and switch to an online device', async ({ page }) => {
+  const errors: string[] = [];
+  const externalRequests: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('request', (req) => {
+    const u = req.url();
+    if (/^https?:\/\//i.test(u) && !u.startsWith('http://127.0.0.1:4173')) {
+      externalRequests.push(u);
+    }
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('tailbox_index_prompt_seen_v1', '1');
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?mock=1&offlineExit=1');
+
+  await expect(page.getByTestId('modal-index-prompt')).not.toHaveClass(/open/);
+  await expect(page.getByTestId('drawer-connection')).toHaveClass(/open/);
+  await expect(page.getByTestId('exit-unavailable-banner')).toContainText('old-mac');
+
+  // Online devices appear before offline devices
+  const order = await page.getByTestId('exit-device-list').locator('button').evaluateAll((els) =>
+    els.map((el) => el.getAttribute('data-exit-target')),
+  );
+  expect(order).toEqual(['exit-home', 'old-mac']);
+
+  // Dismiss modal and verify user can freely navigate UI and reopen picker from workspace banner
+  await page.getByTestId('btn-close-connection').click();
+  await expect(page.getByTestId('drawer-connection')).not.toHaveClass(/open/);
+  await expect(page.getByTestId('pill-status')).toContainText('Pick device');
+  await expect(page.getByTestId('banner-exit-offline')).toBeVisible();
+  await page.getByTestId('mobile-tab-shares').click();
+  await page.getByTestId('mobile-tab-files').click();
+
+  await page.getByTestId('btn-banner-switch-exit').click();
+  await expect(page.getByTestId('drawer-connection')).toHaveClass(/open/);
+  await page.getByTestId('exit-device-exit-home').click();
+
+  await expect(page.getByTestId('drawer-connection')).not.toHaveClass(/open/);
+  await expect(page.getByTestId('pill-status')).toContainText('Connected');
+  await expect(page.getByTestId('entry-table')).toContainText('taildrive.test');
+  expect(errors).toEqual([]);
+  expect(externalRequests).toEqual([]);
+});

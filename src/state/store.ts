@@ -125,6 +125,7 @@ export type AppState = {
   outerIp: string;
   outerExitUsable: boolean;
   outerExitReason: string;
+  exitNodePickerForced: boolean;
   outerDerpRttMs: string;
   outerAuthUrl: string;
   exitNodes: ExitNodeOption[];
@@ -239,6 +240,10 @@ function detectIosSafariInstallable(): boolean {
 
 const isMockParam =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mock') === '1';
+const isOfflineExitMockParam =
+  isMockParam &&
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('offlineExit') === '1';
 
 const sessionToken =
   typeof crypto !== 'undefined' && crypto.randomUUID
@@ -332,7 +337,7 @@ export const state = reactive<AppState>({
   swError: '',
   sessionToken,
 
-  exitNode: '',
+  exitNode: isOfflineExitMockParam ? 'old-mac' : '',
   outerAuthKey: '',
   innerAuthKey: '',
   controlUrl: '',
@@ -354,20 +359,26 @@ export const state = reactive<AppState>({
   bootReady: isMockParam,
   outerState: isMockParam ? 'running' : 'idle',
   outerIp: isMockParam ? '100.64.0.10' : '',
-  outerExitUsable: isMockParam,
-  outerExitReason: '',
+  outerExitUsable: isMockParam && !isOfflineExitMockParam,
+  outerExitReason: isOfflineExitMockParam ? 'exit node offline' : '',
+  exitNodePickerForced: false,
   outerDerpRttMs: isMockParam ? '18ms' : '',
   outerAuthUrl: '',
-  exitNodes: isMockParam
-    ? [{ id: 1, name: 'exit-home.taildrive.test', hostname: 'exit-home', address: '100.64.0.1', online: true }]
-    : [],
+  exitNodes: isOfflineExitMockParam
+    ? [
+        { id: 1, name: 'old-mac.taildrive.test', hostname: 'old-mac', address: '100.64.0.9', online: false },
+        { id: 2, name: 'exit-home.taildrive.test', hostname: 'exit-home', address: '100.64.0.1', online: true },
+      ]
+    : isMockParam
+      ? [{ id: 1, name: 'exit-home.taildrive.test', hostname: 'exit-home', address: '100.64.0.1', online: true }]
+      : [],
 
-  innerState: isMockParam ? 'Running' : 'Stopped',
-  innerIp: isMockParam ? '100.64.0.11' : '',
-  innerStrategy: isMockParam ? 'path-b1-tun' : '',
+  innerState: isMockParam && !isOfflineExitMockParam ? 'Running' : 'Stopped',
+  innerIp: isMockParam && !isOfflineExitMockParam ? '100.64.0.11' : '',
+  innerStrategy: isMockParam && !isOfflineExitMockParam ? 'path-b1-tun' : '',
   innerAuthUrl: '',
-  quad100Ok: isMockParam,
-  quad100Status: isMockParam ? 207 : 0,
+  quad100Ok: isMockParam && !isOfflineExitMockParam,
+  quad100Status: isMockParam && !isOfflineExitMockParam ? 207 : 0,
   quad100Error: '',
 
   vsockTransport: isMockParam ? 'mock' : '',
@@ -405,7 +416,7 @@ export const state = reactive<AppState>({
   mobilePane: 'files',
 
   theme: initialTheme,
-  connectionDrawerOpen: !isMockParam,
+  connectionDrawerOpen: !isMockParam || isOfflineExitMockParam,
   inspectorDrawerOpen: false,
   sharingPath: '',
   readyShareFilePath: '',
@@ -987,6 +998,7 @@ function handleWorkerMessage(ev: MessageEvent): void {
     case 'OUTER_STATUS': {
       const st = m.status;
       if (!st) break;
+      const wasExitUsable = state.outerExitUsable;
       state.outerState = st.state || 'unknown';
       state.outerIp = st.addresses?.[0] || '';
       state.outerExitUsable = Boolean(st.exitNode?.usable);
@@ -1018,18 +1030,25 @@ function handleWorkerMessage(ev: MessageEvent): void {
         }));
       }
       if (st.state === 'running') {
-        if (!state.exitNode.trim()) {
+        if (!st.exitNode?.usable) {
           state.booting = false;
-          const online = state.exitNodes.filter((n) => n.online !== false);
-          if (online.length === 1) {
-            const pick = online[0].hostname || online[0].name || online[0].address;
-            if (pick) {
-              pushLog(`[ui] Auto-selected Exit Node: ${pick}`);
-              applyExitNode(pick);
+          if (state.quad100Ok || wasExitUsable) {
+            state.quad100Ok = false;
+            state.connectionDrawerOpen = true;
+            state.lastError = '';
+            announce(`Home device ${state.exitNode || ''} is unavailable. Choose another home device.`);
+          }
+          if (!state.exitNode.trim()) {
+            const online = state.exitNodes.filter((n) => n.online !== false);
+            if (online.length === 1) {
+              const pick = online[0].hostname || online[0].name || online[0].address;
+              if (pick) {
+                pushLog(`[ui] Auto-selected Exit Node: ${pick}`);
+                applyExitNode(pick);
+              }
             }
           }
-        }
-        if (st.exitNode?.usable) {
+        } else {
           announce(`Outer Hop connected via ${state.exitNode}`);
         }
       }
@@ -1244,13 +1263,47 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
   });
 }
 
+export function openExitNodePicker(): void {
+  state.exitNodePickerForced = true;
+  state.connectionDrawerOpen = true;
+}
+
+export function cancelReconnect(): void {
+  state.booting = false;
+  state.exitNodePickerForced = true;
+  state.connectionDrawerOpen = true;
+}
+
 export function applyExitNode(name: string, _opts?: { fromUserGesture?: boolean }): void {
   const clean = name.trim();
   state.exitNode = clean;
+  state.exitNodePickerForced = false;
+  state.lastError = '';
+  state.quad100Error = '';
   void persistIfEnabled();
+  if (state.mode === 'mock') {
+    const match = state.exitNodes.find((n) => n.hostname === clean || n.name === clean);
+    if (match && match.online !== false) {
+      state.outerExitUsable = true;
+      state.outerExitReason = '';
+      state.quad100Ok = true;
+      state.connectionDrawerOpen = false;
+      announce(`Connected via ${clean}`);
+      void refreshTreeRoot();
+      void navigateTo('/');
+    } else {
+      state.outerExitUsable = false;
+      state.outerExitReason = 'exit node offline';
+      state.quad100Ok = false;
+      announce(`Home device ${clean} is offline.`);
+    }
+    return;
+  }
   if (worker && clean) {
     worker.postMessage({ type: 'SET_EXIT_NODE', exitNode: clean });
     announce(`Selected Exit Node: ${clean}`);
+  } else if (!worker && clean) {
+    void bootDoubleHop({ fromUserGesture: true });
   }
 }
 
@@ -1309,6 +1362,9 @@ export async function restoreSavedSession(): Promise<void> {
     // ignore corrupt meta
   }
   if (state.mode === 'mock') {
+    if (isOfflineExitMockParam) {
+      return;
+    }
     await refreshTreeRoot();
     const deepLink = parseHashPath();
     if (deepLink) {
@@ -1639,10 +1695,10 @@ export function createFileBridge(meta: FileMetadataDTO): FileAccessBridge {
         writable: e.access === 'rw',
       };
     },
-    async readRange(offset: number, length: number) {
+    async readRange(offset: number, length: number, opts?: import('../transport/types.ts').ReadRangeOptions) {
       const t = getTransport();
       if (!t) throw new Error('Transport offline');
-      return t.readRange(meta.path, offset, length);
+      return t.readRange(meta.path, offset, length, opts);
     },
     async readText(maxBytes?: number) {
       const t = getTransport();

@@ -1,6 +1,7 @@
 import { loadReadingProgress, saveReadingProgress } from '../storage/vault.ts';
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
-import { createWipeoutLoader } from '../ui/WipeoutSvg.ts';
+import { createWipeoutProgressLoader } from '../ui/WipeoutSvg.ts';
+import { fetchWithProgress, formatCompactProgress, type DownloadProgress } from './progress.ts';
 
 function formatMb(bytes: number): string {
   if (!bytes || bytes <= 0) return '';
@@ -119,11 +120,14 @@ export const EpubViewerPlugin: FileViewerPlugin = {
     const readerWrap = document.createElement('div');
     readerWrap.className = 'tac-epub-wrap';
 
-    const loaderEl = createWipeoutLoader('LOADING EBOOK', meta.name);
+    const loader = createWipeoutProgressLoader('LOADING EBOOK', meta.name);
+    const loaderEl = loader.el;
     const readerHost = document.createElement('div');
     readerHost.className = 'tac-epub-host';
     readerHost.setAttribute('data-testid', 'epub-host');
     readerWrap.append(loaderEl, readerHost);
+
+    const abort = new AbortController();
 
     root.append(bar, fsHud, readerWrap);
     container.replaceChildren(root);
@@ -242,22 +246,34 @@ export const EpubViewerPlugin: FileViewerPlugin = {
       try {
         const sizeLabel = formatMb(meta.size);
         setStatusText(sizeLabel ? `Downloading (${sizeLabel})...` : 'Downloading book...');
+        const onProgress = (p: DownloadProgress) => {
+          if (disposed) return;
+          loader.setProgress(p);
+          setStatusText(`Loading ${formatCompactProgress(p)}`);
+        };
         const [{ default: ePub }, arrayBuf] = await Promise.all([
           import('epubjs'),
           (async (): Promise<ArrayBuffer> => {
             const streamUrl = bridge.getStreamUrl();
             if (streamUrl) {
               try {
-                const res = await fetch(streamUrl);
-                if (res.ok) {
-                  const buf = await res.arrayBuffer();
-                  if (buf.byteLength > 0) return buf;
+                const buf = await fetchWithProgress(streamUrl, {
+                  expectedSize: meta.size,
+                  signal: abort.signal,
+                  onProgress,
+                });
+                if (buf.byteLength > 0) return buf;
+              } catch (err) {
+                if (disposed || (err instanceof DOMException && err.name === 'AbortError')) {
+                  throw err;
                 }
-              } catch {
                 // Fall back to direct vsock range fetch below
               }
             }
-            const bytes = await bridge.readRange(0, meta.size > 0 ? meta.size : 40 * 1024 * 1024);
+            const bytes = await bridge.readRange(0, meta.size > 0 ? meta.size : 40 * 1024 * 1024, {
+              signal: abort.signal,
+              onProgress,
+            });
             return new Uint8Array(bytes).buffer;
           })(),
         ]);
@@ -277,6 +293,7 @@ export const EpubViewerPlugin: FileViewerPlugin = {
           );
         }
 
+        loader.setPhase('UNPACKING EBOOK', 'Parsing chapters & layout...');
         setStatusText('Unpacking EPUB...');
         book = (ePub as any)();
         book.on?.('openFailed', (err: unknown) => {
@@ -492,6 +509,7 @@ export const EpubViewerPlugin: FileViewerPlugin = {
 
     return () => {
       disposed = true;
+      abort.abort();
       if (resizeTimer) {
         clearTimeout(resizeTimer);
         resizeTimer = null;
