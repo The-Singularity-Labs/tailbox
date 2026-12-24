@@ -8,7 +8,11 @@ import '@awesome.me/webawesome/dist/components/badge/badge.js';
 import '@awesome.me/webawesome/dist/components/skeleton/skeleton.js';
 import '@awesome.me/webawesome/dist/components/spinner/spinner.js';
 import '@awesome.me/webawesome/dist/components/details/details.js';
+import { unregisterIconLibrary } from '@awesome.me/webawesome/dist/components/icon/library.js';
 import './styles/tactical-theme.css';
+
+// Disable Web Awesome's default Font Awesome CDN icon resolver so the build stays 100% self-hosted.
+unregisterIconLibrary('default');
 
 import { AppShell } from './ui/AppShell.ts';
 import { bindViewerHostLoop } from './ui/ViewerWell.ts';

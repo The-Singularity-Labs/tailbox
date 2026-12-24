@@ -1,8 +1,13 @@
 {
-  "name": "taildrive-tactical-web-app",
+  "name": "tailbox",
   "private": true,
   "version": "0.1.0",
   "license": "SEE LICENSE IN LICENSE.md",
+  "homepage": "https://the-singularity-labs.github.io/tailbox/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/The-Singularity-Labs/tailbox.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +17,7 @@
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
     "test:e2e:headscale": "playwright test e2e/doublehop-headscale.spec.ts",
+    "screenshots": "node scripts/capture-screenshots.mjs",
     "probe:phase0": "node --experimental-wasm-jspi scripts/phase0-probe.mjs",
     "probe:doublehop": "node --experimental-wasm-jspi scripts/phase0-live-doublehop.mjs"
   },

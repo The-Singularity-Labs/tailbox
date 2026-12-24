@@ -2,9 +2,16 @@ import { test, expect } from '@playwright/test';
 
 test('3-zone Tactical Console UI, keyboard nav, CRUD, RO 403, and multi-tab viewers (?mock=1)', async ({ page }) => {
   const errors: string[] = [];
+  const externalRequests: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
+  });
+  page.on('request', (req) => {
+    const u = req.url();
+    if (/^https?:\/\//i.test(u) && !u.startsWith('http://127.0.0.1:4173')) {
+      externalRequests.push(u);
+    }
   });
 
   await page.goto('/?mock=1');
@@ -162,6 +169,7 @@ test('3-zone Tactical Console UI, keyboard nav, CRUD, RO 403, and multi-tab view
       !msg.includes("Blocked script execution in 'about:srcdoc'"),
   );
   expect(unexpectedErrors).toEqual([]);
+  expect(externalRequests).toEqual([]);
 });
 
 test('Hash deep-link opens target folder and file directly (?mock=1#/path)', async ({ page }) => {
@@ -184,9 +192,16 @@ test('Live onboarding shows editable tailbox-<hex> device name on Step 1', async
 
 test('Mobile viewport (390x844): single-pane nav, single-tap open, drawer fit, no horizontal overflow', async ({ page }) => {
   const errors: string[] = [];
+  const externalRequests: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
+  });
+  page.on('request', (req) => {
+    const u = req.url();
+    if (/^https?:\/\//i.test(u) && !u.startsWith('http://127.0.0.1:4173')) {
+      externalRequests.push(u);
+    }
   });
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -226,4 +241,5 @@ test('Mobile viewport (390x844): single-pane nav, single-tap open, drawer fit, n
   const overflowAfter = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
   expect(overflowAfter).toBe(true);
   expect(errors).toEqual([]);
+  expect(externalRequests).toEqual([]);
 });

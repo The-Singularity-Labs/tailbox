@@ -22,7 +22,11 @@ IMG_NAME="taildrive-rootfs.erofs"
 docker cp "${CID}:/out/${IMG_NAME}" "${OUT_DIR}/${IMG_NAME}"
 
 SIZE_BYTES="$(wc -c < "${OUT_DIR}/${IMG_NAME}" | tr -d ' ')"
-SHA256="$(shasum -a 256 "${OUT_DIR}/${IMG_NAME}" | awk '{print $1}')"
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA256="$(sha256sum "${OUT_DIR}/${IMG_NAME}" | awk '{print $1}')"
+else
+  SHA256="$(shasum -a 256 "${OUT_DIR}/${IMG_NAME}" | awk '{print $1}')"
+fi
 
 cat > "${OUT_DIR}/manifest.json" <<EOF
 {

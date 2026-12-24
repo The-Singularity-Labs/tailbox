@@ -4,7 +4,30 @@ Tailbox is a pure-frontend, zero-backend, installable PWA for browsing, previewi
 
 Everything deploys as static files (HTML/CSS/JS/Wasm + a static guest rootfs image) with zero custom backend servers, zero Wisp relays, and zero extra configuration on your existing tailnet machines beyond stock `tailscaled`.
 
-Live GitHub Pages target: `https://pescennius.github.io/tailbox/`
+Live GitHub Pages target: `https://the-singularity-labs.github.io/tailbox/`
+
+## Screenshots
+
+### Desktop (Light & Dark Modes)
+
+![Tailbox Desktop Light Mode](docs/screenshots/desktop-light.png)
+
+![Tailbox Desktop Dark Mode and Thumbnail Grid](docs/screenshots/desktop-dark-grid.png)
+
+### Mobile PWA
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/screenshots/mobile-files.png" alt="Tailbox Mobile Files View" width="280" /><br />
+      <sub>Files View</sub>
+    </td>
+    <td align="center">
+      <img src="docs/screenshots/mobile-viewer.png" alt="Tailbox Mobile File Viewer" width="280" /><br />
+      <sub>File Viewer</sub>
+    </td>
+  </tr>
+</table>
 
 ## Intended Users & Scope
 
@@ -45,7 +68,7 @@ Every dependency in Tailbox was chosen to keep the app **100% static, zero-backe
 
 - **Warm Light & Dark Themes + List/Grid Views + Mobile PWA:** One-click Light/Dark mode toggle, switchable List and on-demand Photo/Video Thumbnail Grid views (per-file **Preview** button, folder-wide **Load Previews** queue, and persistent IndexedDB + memory LRU cache of downscaled WebP thumbnails), responsive desktop 3-pane workspace and single-pane mobile layout (`Shares`, `Files`, `Viewer`), installable on iOS and Android (`Add to Home Screen`).
 - **3-step guided setup:** Persistent random device name (`tailbox-<4hex>`, editable on Step 1), auto-opened Tailscale login tabs, one-tap Exit Node cards, opt-in `Remember this device` (OPFS/IndexedDB, never stores raw auth keys), and a default **24-hour session expiry**.
-- **Linkable hash (`#`) routing:** Shareable URLs pointing directly to any folder or file (for example `https://pescennius.github.io/tailbox/#/tailnet/nas/photos/trip.jpg`), plus one-click **Copy Link** buttons in the toolbar, rows, viewer header, and File Details drawer.
+- **Linkable hash (`#`) routing:** Shareable URLs pointing directly to any folder or file (for example `https://the-singularity-labs.github.io/tailbox/#/tailnet/nas/photos/trip.jpg`), plus one-click **Copy Link** buttons in the toolbar, rows, viewer header, and File Details drawer.
 - **Full WebDAV read/write:** Browse, upload (drag-and-drop or picker), create folders, rename/move, delete, download, and enforce Tailscale `ro` vs `rw` permissions.
 - **Built-in pure-frontend file viewers:**
   - **Images:** `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.bmp`, `.avif` (zoom/pan + Blob fallback)
@@ -107,11 +130,11 @@ npx playwright test e2e/tactical-ui.spec.ts
 
 ## Deploying to GitHub Pages
 
-The workflow at `.github/workflows/deploy-pages.yml` builds with `VITE_BASE_PATH=/tailbox/` and deploys `dist/` to GitHub Pages on every push to `main`.
+The workflow at `.github/workflows/deploy-pages.yml` builds the `aarch64` guest rootfs image (`./guest/build-rootfs.sh`), bundles all static JS/CSS/Wasm/icon assets with zero external CDN dependencies, and deploys `dist/` to GitHub Pages on every push to `main`.
 
-1. Push this repo to `github.com/pescennius/tailbox`.
+1. Push this repo to `https://github.com/The-Singularity-Labs/tailbox`.
 2. In GitHub **Settings -> Pages**, set **Source** to **GitHub Actions**.
-3. Open `https://pescennius.github.io/tailbox/`.
+3. Open `https://the-singularity-labs.github.io/tailbox/`.
 
 ## FAQ & Common Misconceptions
 
