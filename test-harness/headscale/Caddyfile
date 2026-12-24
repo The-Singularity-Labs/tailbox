@@ -1,0 +1,29 @@
+{
+	auto_https disable_redirects
+	local_certs
+}
+
+:8088 {
+	@preflight method OPTIONS
+	handle @preflight {
+		header Access-Control-Allow-Origin "*"
+		header Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+		header Access-Control-Allow-Headers "Content-Type, Upgrade, Connection, Sec-WebSocket-Protocol, Authorization"
+		respond "" 204
+	}
+
+	header Access-Control-Allow-Origin "*"
+	header Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+	header Access-Control-Allow-Headers "Content-Type, Upgrade, Connection, Sec-WebSocket-Protocol, Authorization"
+
+	reverse_proxy headscale:8080 {
+		flush_interval -1
+	}
+}
+
+https://172.28.0.11:8443, https://127.0.0.1:8443 {
+	tls /etc/caddy/tls/server.crt /etc/caddy/tls/server.key
+	reverse_proxy headscale:8080 {
+		flush_interval -1
+	}
+}

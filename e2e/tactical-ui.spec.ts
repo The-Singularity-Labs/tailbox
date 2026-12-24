@@ -1,0 +1,229 @@
+import { test, expect } from '@playwright/test';
+
+test('3-zone Tactical Console UI, keyboard nav, CRUD, RO 403, and multi-tab viewers (?mock=1)', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+
+  await page.goto('/?mock=1');
+
+  // Top bar friendly status pill & mock state
+  await expect(page.getByTestId('pill-status')).toContainText('Connected');
+
+  // Verify PWA manifest is served cleanly with standalone display
+  const manifest = await page.evaluate(async () => {
+    const res = await fetch('/manifest.webmanifest');
+    return { status: res.status, json: await res.json() };
+  });
+  expect(manifest.status).toBe(200);
+  expect(manifest.json.display).toBe('standalone');
+  expect(manifest.json.short_name).toBe('Tailbox');
+
+  // Lazy Share Tree expansion: taildrive.test -> nas-01 -> mediarw / docsro
+  const tree = page.getByTestId('share-tree');
+  await expect(tree).toContainText('taildrive.test');
+  await tree.getByText('taildrive.test').click();
+  await expect(tree).toContainText('nas-01');
+  await tree.getByText('nas-01').click();
+  await expect(tree).toContainText('mediarw');
+  await expect(tree).toContainText('docsro');
+
+  // Navigate to mediarw share and open Markdown, Code, Image, and Hex viewers in tabs
+  await tree.getByText('mediarw').click();
+  await expect(page.getByTestId('entry-table')).toContainText('notes.md');
+  await expect(page.getByTestId('entry-table')).toContainText('bridge.ts');
+
+  // Single click shows metadata in the right side pane; Enter / double-click opens preview tab
+  await page.getByTestId('row-notes.md').click();
+  await expect(page.getByTestId('side-file-metadata')).toContainText('notes.md');
+  await expect(page.getByTestId('btn-side-copy-direct-link')).toBeVisible();
+  await page.getByTestId('btn-side-copy-direct-link').click();
+  await expect(page.getByTestId('banner-ok')).toContainText(/Copied direct Taildrive link|100\.100\.100\.100:8080/);
+  await page.getByTestId('file-table-wrap').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('tab-notes.md')).toBeVisible();
+  await expect(page.getByTestId('viewer-body')).toContainText('Tactical Field Notes');
+
+  // Open TypeScript code viewer tab
+  await page.getByTestId('row-bridge.ts').dblclick();
+  await expect(page.getByTestId('tab-bridge.ts')).toBeVisible();
+  await expect(page.getByTestId('viewer-body')).toContainText('FrameHeader');
+
+  // Open binary hex viewer tab
+  await page.getByTestId('row-sample-range.bin').dblclick();
+  await expect(page.getByTestId('tab-sample-range.bin')).toBeVisible();
+  await expect(page.getByTestId('viewer-body')).toContainText('00000000');
+
+  // Maximize & restore viewer
+  await page.getByTestId('btn-toggle-maximize').click();
+  await page.keyboard.press('Escape');
+
+  // Dark mode toggle & persistence in classList + localStorage
+  await expect(page.locator('html')).toHaveClass(/wa-light/);
+  await page.getByTestId('btn-toggle-theme').click();
+  await expect(page.locator('html')).toHaveClass(/wa-dark/);
+  const savedTheme = await page.evaluate(() => localStorage.getItem('tailbox_theme_v1'));
+  expect(savedTheme).toBe('dark');
+  await page.getByTestId('btn-toggle-theme').click();
+  await expect(page.locator('html')).toHaveClass(/wa-light/);
+
+  // Thumbnail grid view: zero auto-fetches by default; per-card Preview + top-bar Load Previews + LRU cache
+  await page.getByTestId('btn-view-grid').click();
+  await expect(page.getByTestId('entry-grid')).toBeVisible();
+  await expect(page.getByTestId('card-pixel.png')).toBeVisible();
+  await expect(page.getByTestId('card-pixel.png').locator('img.tac-thumb-media')).toBeHidden();
+  await expect(page.getByTestId('btn-load-thumb-pixel.png')).toBeVisible();
+  await expect(page.getByTestId('btn-load-all-thumbs')).toContainText('Load Previews (2)');
+
+  // Per-file button loads only pixel.png; cover.png stays unloaded
+  await page.getByTestId('btn-load-thumb-pixel.png').click();
+  await expect(page.getByTestId('card-pixel.png').locator('img.tac-thumb-media')).toBeVisible();
+  await expect(page.getByTestId('card-cover.png').locator('img.tac-thumb-media')).toBeHidden();
+  await expect(page.getByTestId('btn-load-all-thumbs')).toContainText('Load Previews (1)');
+
+  // Top-bar Load Previews loads remaining folder thumbnails and caches them in LRU
+  await page.getByTestId('btn-load-all-thumbs').click();
+  await expect(page.getByTestId('card-cover.png').locator('img.tac-thumb-media')).toBeVisible();
+  await expect(page.getByTestId('btn-load-all-thumbs')).toBeHidden();
+
+  await page.getByTestId('card-pixel.png').click();
+  await expect(page.getByTestId('side-file-metadata')).toContainText('pixel.png');
+  await page.getByTestId('btn-view-list').click();
+  await expect(page.getByTestId('entry-table')).toBeVisible();
+
+  // CRUD: create folder in mediarw
+  await page.getByTestId('btn-mkdir-open').click();
+  await page.getByTestId('dialog-mkdir-input').fill('ops-logs');
+  await page.getByTestId('dialog-mkdir-confirm').click();
+  await expect(page.getByTestId('entry-table')).toContainText('ops-logs');
+
+  // Navigate to docsro and verify JSON + CSV viewers and RO 403 enforcement
+  await tree.getByText('docsro').click();
+  await expect(page.getByTestId('entry-table')).toContainText('policy.json');
+  await page.getByTestId('row-policy.json').dblclick();
+  await expect(page.getByTestId('viewer-body')).toContainText('tailscale.com/cap/drive');
+
+  await page.getByTestId('row-telemetry.csv').dblclick();
+  await expect(page.getByTestId('viewer-body')).toContainText('exit-home');
+
+  await page.getByTestId('btn-mkdir-open').click();
+  await page.getByTestId('dialog-mkdir-input').fill('should-fail');
+  await page.getByTestId('dialog-mkdir-confirm').click();
+  await expect(page.getByTestId('banner-error')).toContainText(/403|denied/i);
+
+  // Open Inspector Drawer and verify rich metadata readout & Reboot Tunnel button
+  await page.getByTestId('btn-open-inspector').click();
+  await expect(page.getByTestId('drawer-inspector')).toHaveClass(/open/);
+  await expect(page.getByTestId('file-details-card')).toContainText('telemetry.csv');
+  await expect(page.getByTestId('btn-reboot-tunnel')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Copy share link button sets success banner
+  await page.getByTestId('btn-copy-folder-link').click();
+  await expect(page.getByTestId('banner-ok')).toContainText(/Copied share link|http/);
+
+  // Open Spreadsheet (.xlsx) viewer and switch sheets
+  await tree.getByText('mediarw').click();
+  await expect(page.getByTestId('entry-table')).toContainText('budget.xlsx');
+  await page.getByTestId('row-budget.xlsx').dblclick();
+  await expect(page.getByTestId('sheet-tabs')).toContainText('Summary', { timeout: 10_000 });
+  await expect(page.getByTestId('sheet-host')).toContainText('Groceries');
+  await page.getByTestId('sheet-tabs').getByText('Devices').click();
+  await expect(page.getByTestId('sheet-host')).toContainText('Home exit node');
+
+  // Open EPUB reader, verify render and last-page persistence in localStorage
+  await page.getByTestId('row-story.epub').dblclick();
+  await expect(page.getByTestId('epub-status')).not.toContainText('Loading book...', { timeout: 10_000 });
+  await expect(page.getByTestId('epub-host').locator('iframe')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('epub-next').click();
+  await page.waitForTimeout(400);
+  const savedCfi = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('tailbox_epub_pos_v1:') && k.includes('story.epub'));
+    return key ? JSON.parse(localStorage.getItem(key) || '{}').cfi : '';
+  });
+  expect(savedCfi).toBeTruthy();
+
+  // Regression: open Connected modal, click "Open my files", and close all viewer tabs (zero expressionPool errors)
+  await page.getByTestId('btn-open-connect').click();
+  await expect(page.getByTestId('drawer-connection')).toHaveClass(/open/);
+  await page.getByTestId('btn-open-files').click();
+  await expect(page.getByTestId('drawer-connection')).not.toHaveClass(/open/);
+  while ((await page.locator('.tac-tab-close').count()) > 0) {
+    await page.locator('.tac-tab-close').first().click();
+  }
+  await expect(page.getByTestId('select-viewer-plugin')).toBeHidden();
+
+  // Verify zero app console/page errors (ignore harmless epubjs sandbox/unload notices)
+  const unexpectedErrors = errors.filter(
+    (msg) =>
+      !msg.includes('Permissions policy violation: unload') &&
+      !msg.includes("Blocked script execution in 'about:srcdoc'"),
+  );
+  expect(unexpectedErrors).toEqual([]);
+});
+
+test('Hash deep-link opens target folder and file directly (?mock=1#/path)', async ({ page }) => {
+  await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/notes.md');
+  await expect(page.getByTestId('entry-table')).toContainText('notes.md');
+  await expect(page.getByTestId('tab-notes.md')).toBeVisible();
+  await expect(page.getByTestId('viewer-body')).toContainText('Tactical Field Notes');
+});
+
+test('Live onboarding shows editable tailbox-<hex> device name on Step 1', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('drawer-connection')).toHaveClass(/open/);
+  const nameInput = page.getByTestId('input-device-name');
+  await expect(nameInput).toBeVisible();
+  const initialName = await nameInput.inputValue();
+  expect(initialName).toMatch(/^tailbox-[0-9a-f]{4}$/);
+  await nameInput.fill('mom-iphone');
+  await expect(nameInput).toHaveValue('mom-iphone');
+});
+
+test('Mobile viewport (390x844): single-pane nav, single-tap open, drawer fit, no horizontal overflow', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?mock=1');
+
+  await expect(page.getByTestId('mobile-nav')).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+  expect(overflow).toBe(true);
+
+  // Switch to Shares pane and drill down to mediarw (auto-switches to Files)
+  await page.getByTestId('mobile-tab-shares').click();
+  const tree = page.getByTestId('share-tree');
+  await expect(tree).toContainText('taildrive.test');
+  await tree.getByText('taildrive.test').click();
+  await expect(tree).toContainText('nas-01');
+  await tree.getByText('nas-01').click();
+  await expect(tree).toContainText('mediarw');
+  await tree.getByText('mediarw').click();
+
+  // Single-tap file opens Viewer pane directly on mobile
+  await expect(page.getByTestId('entry-table')).toContainText('notes.md');
+  await page.getByTestId('row-notes.md').click();
+  await expect(page.getByTestId('viewer-body')).toBeVisible();
+  await expect(page.getByTestId('viewer-body')).toContainText('Tactical Field Notes');
+  await expect(page.getByTestId('mobile-tab-viewer')).toContainText('Viewer (1)');
+
+  // Onboarding modal fits within 390px viewport
+  await page.getByTestId('btn-open-connect').click();
+  await expect(page.getByTestId('drawer-connection')).toHaveClass(/open/);
+  const cardWidth = await page
+    .getByTestId('drawer-connection')
+    .locator('.tac-modal-card')
+    .evaluate((el) => el.getBoundingClientRect().width);
+  expect(cardWidth).toBeLessThanOrEqual(390);
+  await page.keyboard.press('Escape');
+
+  const overflowAfter = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+  expect(overflowAfter).toBe(true);
+  expect(errors).toEqual([]);
+});

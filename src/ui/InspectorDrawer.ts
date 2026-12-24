@@ -1,0 +1,186 @@
+import { html } from '@arrow-js/core';
+import {
+  cancelTransfer,
+  copyDirectLink,
+  copyShareLink,
+  formatBytes,
+  getTransport,
+  rebootTunnel,
+  state,
+} from '../state/store.ts';
+import { getViewerById, resolveViewerPlugin } from '../viewers/registry.ts';
+import { svgEl } from './icons.ts';
+
+function formatLocalDate(raw: string): string {
+  if (!raw) return '--';
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? raw : d.toLocaleString();
+}
+
+export const InspectorDrawer = () => html`
+  <aside
+    class="${() => `tac-drawer ${state.inspectorDrawerOpen ? 'open' : ''}`}"
+    aria-label="File details and diagnostics"
+    data-testid="drawer-inspector"
+  >
+    <div class="tac-drawer-header">
+      <span class="tac-pane-title">Details &amp; Diagnostics</span>
+      <button
+        class="tac-icon-btn"
+        aria-label="Close details"
+        @click="${() => {
+          state.inspectorDrawerOpen = false;
+        }}"
+      >
+        ${svgEl('close', 16)}
+      </button>
+    </div>
+
+    <div class="tac-drawer-body">
+      <div class="tac-card" data-testid="file-details-card">
+        <div class="tac-micro-label">File Details</div>
+        ${() => {
+          const entry = state.entries.find((e) => e.path === state.selectedPath);
+          const tab = state.openTabs.find((t) => t.path === state.activeTabPath);
+          const item = entry || tab?.meta;
+          if (!item) {
+            return [
+              html`<div style="font-size:13px;color:var(--tac-text-muted);">Select a file or folder to inspect its metadata.</div>`.key(
+                '__no_item__',
+              ),
+            ];
+          }
+          const isDir = 'isDirectory' in item ? item.isDirectory : false;
+          const size = 'size' in item ? item.size : 0;
+          const mime = 'contentType' in item ? item.contentType : item.mimeType;
+          const accessLabel =
+            'access' in item && item.access === 'ro'
+              ? 'Read only'
+              : 'access' in item && item.access === 'rw'
+                ? 'Read & write'
+                : 'writable' in item
+                  ? item.writable
+                    ? 'Read & write'
+                    : 'Read only'
+                  : 'Taildrive ACL';
+          const viewerLabel = isDir
+            ? 'Folder'
+            : tab && tab.path === item.path
+              ? getViewerById(tab.pluginId).label
+              : resolveViewerPlugin({
+                  path: item.path,
+                  name: item.name,
+                  size,
+                  mimeType: mime,
+                  etag: item.etag,
+                  lastModified: item.lastModified,
+                  writable: false,
+                }).label;
+          return [
+            html`
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div style="font-weight:600;font-size:14px;word-break:break-word;">${item.name}</div>
+                <div class="tac-kv">
+                  <span>Type</span><span>${viewerLabel}</span>
+                  <span>Path</span><span class="tac-mono">${item.path}</span>
+                  <span>Size</span><span class="tac-mono">${isDir ? '--' : `${formatBytes(size)} (${size.toLocaleString()} B)`}</span>
+                  <span>Modified</span><span>${formatLocalDate(item.lastModified)}</span>
+                  <span>Access</span><span>${accessLabel}</span>
+                  <span>MIME</span><span class="tac-mono">${mime || '--'}</span>
+                  <span>ETag</span><span class="tac-mono">${item.etag || '--'}</span>
+                </div>
+                <div class="tac-row" style="margin-top:4px;">
+                  <button
+                    class="tac-btn tac-btn-xs"
+                    data-testid="btn-inspector-copy-link"
+                    @click="${() => void copyShareLink(item.path)}"
+                  >
+                    ${svgEl('copy', 13)}
+                    <span>Copy Link</span>
+                  </button>
+                  <button
+                    class="tac-btn tac-btn-xs"
+                    title="Copy direct Taildrive URL (http://100.100.100.100:8080/...)"
+                    data-testid="btn-inspector-copy-direct-link"
+                    @click="${() => void copyDirectLink(item.path)}"
+                  >
+                    ${svgEl('externalLink', 13)}
+                    <span>Copy Direct Link</span>
+                  </button>
+                  ${isDir
+                    ? ''
+                    : html`
+                        <button
+                          class="tac-btn tac-btn-xs"
+                          @click="${() => {
+                            const tr = getTransport();
+                            if (tr) window.open(tr.getStreamUrl(item.path, { download: true }), '_blank');
+                          }}"
+                        >
+                          ${svgEl('download', 13)}
+                          <span>Download</span>
+                        </button>
+                      `}
+                </div>
+              </div>
+            `.key(item.path),
+          ];
+        }}
+      </div>
+
+      <div class="tac-card">
+        <div class="tac-micro-label">Connection Diagnostics</div>
+        <div class="tac-kv tac-mono">
+          <span>coi</span><span>${() => (state.crossOriginIsolated ? 'isolated' : 'missing')}</span>
+          <span>sw</span><span>${() => state.swStatus}</span>
+          <span>outer</span><span>${() => `${state.outerState}${state.outerIp ? ` (${state.outerIp})` : ''}`}</span>
+          <span>inner</span><span>${() => (state.quad100Ok ? `OK (${state.quad100Status})` : state.innerState)}</span>
+          <span>vsock</span><span>${() => state.vsockTransport || '--'}</span>
+          <span>kernel</span><span>${() => state.kernelRelease || '--'}</span>
+          <span>strategy</span><span>${() => state.innerStrategy || state.strategy}</span>
+          <span>caps</span><span>${() => `tun=${state.hasDevNetTun} rule=${state.hasIpRule} ns=${state.hasNetNs}`}</span>
+        </div>
+        <button
+          class="tac-btn danger"
+          data-testid="btn-reboot-tunnel"
+          style="margin-top:4px;"
+          disabled="${() => state.mode === 'mock'}"
+          @click="${() => void rebootTunnel()}"
+        >
+          ${svgEl('refresh', 14)}
+          <span>Reboot Tailscale Tunnel</span>
+        </button>
+      </div>
+
+      <div class="tac-card">
+        <div class="tac-micro-label">Transfer Queue</div>
+        ${() =>
+          state.transfers.length === 0
+            ? [html`<div class="tac-mono" style="color:var(--tac-text-muted);">No transfers.</div>`.key('__empty__')]
+            : state.transfers.map((tx) => {
+                const live = () => state.transfers.find((t) => t.id === tx.id) ?? tx;
+                return html`
+                  <div class="tac-transfer-row tac-mono">
+                    <span class="tac-truncate">${() => live().name}</span>
+                    <span>${() => {
+                      const t = live();
+                      return t.status === 'uploading'
+                        ? `${Math.round((t.bytesSent / Math.max(1, t.totalBytes)) * 100)}%`
+                        : t.status;
+                    }}</span>
+                    ${() =>
+                      live().status === 'uploading'
+                        ? html`<button class="tac-btn tac-btn-xs danger" @click="${() => cancelTransfer(tx.id)}">Cancel</button>`
+                        : ''}
+                  </div>
+                `.key(tx.id);
+              })}
+      </div>
+
+      <div class="tac-card">
+        <div class="tac-micro-label">Diagnostic Log</div>
+        <div class="tac-log">${() => state.logs.join('\n') || 'Idle.'}</div>
+      </div>
+    </div>
+  </aside>
+`;

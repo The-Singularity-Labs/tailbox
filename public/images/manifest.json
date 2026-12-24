@@ -1,0 +1,11 @@
+{
+  "image": "taildrive-rootfs.erofs",
+  "url": "/images/taildrive-rootfs.erofs",
+  "format": "erofs",
+  "label": "kwroot",
+  "distro": "taildrive",
+  "tailscaleVersion": "1.82.5",
+  "sizeBytes": 55353344,
+  "sha256": "c56f8962f9c5db3fba866e21ebc965dc2e6959425ee752b2cc2c570f102da736",
+  "builtAt": "2026-12-23T21:34:12Z"
+}

@@ -1,0 +1,54 @@
+{
+  "tagOwners": {
+    "tag:exit-node": ["test@"],
+    "tag:fileserver": ["test@"],
+    "tag:outer": ["test@"],
+    "tag:inner": ["test@"]
+  },
+  "nodeAttrs": [
+    {
+      "target": ["tag:fileserver"],
+      "attr": ["drive:share"]
+    },
+    {
+      "target": ["tag:inner", "autogroup:member"],
+      "attr": ["drive:access"]
+    }
+  ],
+  "autoApprovers": {
+    "exitNode": ["tag:exit-node"],
+    "routes": {
+      "172.28.0.0/24": ["tag:exit-node"]
+    }
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["*"],
+      "dst": ["*:*"]
+    }
+  ],
+  "grants": [
+    {
+      "src": ["tag:inner", "autogroup:member"],
+      "dst": ["tag:fileserver"],
+      "app": {
+        "tailscale.com/cap/drive": [
+          {
+            "shares": ["mediarw"],
+            "access": "rw"
+          },
+          {
+            "shares": ["docsro"],
+            "access": "ro"
+          }
+        ]
+      }
+    },
+    {
+      "src": ["tag:outer", "autogroup:member"],
+      "dst": ["autogroup:internet"],
+      "ip": ["*"]
+    }
+  ]
+}

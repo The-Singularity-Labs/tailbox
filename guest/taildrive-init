@@ -1,0 +1,43 @@
+#!/bin/sh
+# Minimal PID 1 / kw-init wrapper for unkernel taildrive Alpine aarch64 rootfs.
+# Preserves unkernel's /usr/lib/kw/rc and kwbox tty serve so vm.exec() / vm.connect() work,
+# brings up eth0 on unkernel's default NetStack subnet (10.0.2.15/24 -> gw 10.0.2.2),
+# and launches taildrive-vsockd listening on AF_VSOCK:5000 (+ 127.0.0.1:5000).
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+mkdir -p /var/lib/tailscale /var/run/tailscale /tmp /run
+
+if command -v ip >/dev/null 2>&1; then
+    ip link set lo up 2>/dev/null || true
+    if ip link show eth0 >/dev/null 2>&1; then
+        ip link set eth0 up 2>/dev/null || true
+        ip addr add 10.0.2.15/24 dev eth0 2>/dev/null || true
+        ip route replace default via 10.0.2.2 dev eth0 2>/dev/null || true
+    fi
+fi
+
+if [ ! -s /etc/resolv.conf ]; then
+    printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+fi
+
+# Run unkernel's base rc hook if present
+if [ -x /usr/lib/kw/rc ]; then
+    /usr/lib/kw/rc || true
+fi
+
+# Start taildrive-vsockd supervisor
+if [ -x /usr/local/bin/taildrive-vsockd ]; then
+    (
+        while true; do
+            /usr/local/bin/taildrive-vsockd -vsock-port=5000 -tcp-addr=127.0.0.1:5000 >>/tmp/taildrive-vsockd.log 2>&1
+            sleep 1
+        done
+    ) &
+fi
+
+if [ -x /usr/bin/kwbox ]; then
+    exec /usr/bin/kwbox tty serve
+fi
+
+exec /bin/sh

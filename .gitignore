@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+public/images/*.img
+public/images/*.erofs
+public/images/*.ext4
+public/images/*.ext4.gz
+public/images/*.tar
+public/images/*.tar.gz
+public/images/*.gz
+test-harness/headscale/.state/
+test-harness/headscale/.env.test
+test-harness/headscale/fixtures/
+.DS_Store
+*.log

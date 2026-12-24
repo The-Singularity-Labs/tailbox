@@ -1,0 +1,13 @@
+regions:
+  999:
+    regionid: 999
+    regioncode: local
+    regionname: Local Test DERP
+    nodes:
+      - name: "999a"
+        regionid: 999
+        hostname: "127.0.0.1"
+        ipv4: "172.28.0.11"
+        stunport: 3478
+        derpport: 8443
+        insecurefortests: true
