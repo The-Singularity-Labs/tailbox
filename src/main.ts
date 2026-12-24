@@ -17,6 +17,7 @@ unregisterIconLibrary('default');
 import { AppShell } from './ui/AppShell.ts';
 import { bindViewerHostLoop } from './ui/ViewerWell.ts';
 import {
+  handlePopState,
   openDeepLink,
   parseHashPath,
   registerServiceWorker,
@@ -61,9 +62,12 @@ async function init(): Promise<void> {
     setDeferredInstallPrompt(null);
   });
   window.addEventListener('hashchange', () => {
-    if (!state.quad100Ok) return;
+    if (!state.quad100Ok && state.mode !== 'mock') return;
     const target = parseHashPath();
-    if (target) void openDeepLink(target);
+    if (target) void openDeepLink(target, { skipHash: true });
+  });
+  window.addEventListener('popstate', () => {
+    void handlePopState();
   });
   await restoreSavedSession();
   await registerServiceWorker();

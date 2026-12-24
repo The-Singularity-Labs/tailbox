@@ -2489,3 +2489,24 @@ html.wa-dark .wo-wire-gate polyline {
   0% { transform: translateX(0); }
   100% { transform: translateX(1060px); }
 }
+
+.tac-brand-btn {
+  background: transparent;
+  border: 0;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border-radius: 2px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: background 0.14s ease;
+}
+
+.tac-brand-btn:hover {
+  background: var(--tac-bg-elevated);
+}
+
+.tac-brand-btn:focus-visible {
+  outline: 2px solid var(--tac-accent-primary);
+  outline-offset: 2px;
+}

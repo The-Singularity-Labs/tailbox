@@ -6,6 +6,7 @@ import {
   formatBytes,
   getTransport,
   rebootTunnel,
+  shareNativeFile,
   state,
 } from '../state/store.ts';
 import { getViewerById, resolveViewerPlugin } from '../viewers/registry.ts';
@@ -111,6 +112,28 @@ export const InspectorDrawer = () => html`
                     ? ''
                     : html`
                         <button
+                          class="tac-btn tac-btn-xs primary"
+                          data-testid="btn-inspector-share-file"
+                          disabled="${() => state.sharingPath === item.path}"
+                          @click="${() =>
+                            void shareNativeFile({
+                              path: item.path,
+                              name: item.name,
+                              size,
+                              mimeType: mime,
+                            })}"
+                        >
+                          ${svgEl('share', 13)}
+                          <span>
+                            ${() =>
+                              state.sharingPath === item.path
+                                ? 'Preparing...'
+                                : state.readyShareFilePath === item.path
+                                  ? 'Tap to Share Ready File'
+                                  : 'Share File'}
+                          </span>
+                        </button>
+                        <button
                           class="tac-btn tac-btn-xs"
                           @click="${() => {
                             const tr = getTransport();
@@ -180,6 +203,21 @@ export const InspectorDrawer = () => html`
       <div class="tac-card">
         <div class="tac-micro-label">Diagnostic Log</div>
         <div class="tac-log">${() => state.logs.join('\n') || 'Idle.'}</div>
+      </div>
+
+      <div class="tac-card" style="font-size:12px;color:var(--tac-text-secondary);">
+        <div class="tac-micro-label">Licensing</div>
+        <div>
+          Tailbox first-party code is licensed under HL3. Runtime Wasm and Linux guest components remain under their own upstream licenses (including GPL-2.0).
+        </div>
+        <a
+          class="tac-link"
+          href="${`${import.meta.env.BASE_URL}THIRD-PARTY-LICENSES.md`}"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open-Source &amp; GPL-2.0 Notices →
+        </a>
       </div>
     </div>
   </aside>

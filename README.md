@@ -1,10 +1,34 @@
-# Tailbox
+<p align="center">
+  <img src="public/icons/tailbox.svg" alt="Tailbox" width="84" height="84" />
+</p>
 
-Tailbox is a pure-frontend, zero-backend, installable PWA for browsing, previewing, uploading, and sharing links to files stored on **Tailscale Taildrive** shares.
+<h1 align="center">Tailbox</h1>
 
-Everything deploys as static files (HTML/CSS/JS/Wasm + a static guest rootfs image) with zero custom backend servers, zero Wisp relays, and zero extra configuration on your existing tailnet machines beyond stock `tailscaled`.
+<p align="center">
+  <strong>A pure-frontend, zero-backend Dropbox alternative for your Tailscale Taildrive shares.</strong>
+</p>
 
-Live GitHub Pages target: `https://the-singularity-labs.github.io/tailbox/`
+<p align="center">
+  <a href="https://the-singularity-labs.github.io/tailbox/"><img src="https://img.shields.io/badge/Live_App-GitHub_Pages-E50914?style=flat-square" alt="Live App" /></a>
+  <a href="https://the-singularity-labs.github.io/tailbox/?mock=1"><img src="https://img.shields.io/badge/Demo_Mode-%3Fmock%3D1-68B5CA?style=flat-square" alt="Demo Mode" /></a>
+  <a href="https://github.com/The-Singularity-Labs/tailbox/actions/workflows/deploy-pages.yml"><img src="https://github.com/The-Singularity-Labs/tailbox/actions/workflows/deploy-pages.yml/badge.svg" alt="Deploy Pages" /></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-HL3_%2B_GPL--2.0_Notices-15171C?style=flat-square" alt="License" /></a>
+  <img src="https://img.shields.io/badge/Backend-Zero_(Static_PWA)-1B8A5A?style=flat-square" alt="Zero Backend" />
+</p>
+
+<p align="center">
+  <a href="https://the-singularity-labs.github.io/tailbox/"><strong>Launch Tailbox →</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://the-singularity-labs.github.io/tailbox/?mock=1"><strong>Try Interactive Demo →</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/architecture.md"><strong>Architecture &amp; Dev Docs →</strong></a>
+</p>
+
+---
+
+**Tailbox** lets homelabbers give friends and family a clean, private, browser-based Dropbox alternative on top of **Tailscale Taildrive**—without deploying Nextcloud, Filebrowser, reverse proxies, or asking non-technical users to install the native Tailscale app or mount OS WebDAV drives.
+
+Everything runs as static files (`HTML/CSS/JS/Wasm` + a static Linux guest rootfs) straight from GitHub Pages or any static host, with **zero custom backend servers** and **zero external CDN dependencies**.
 
 ## Screenshots
 
@@ -29,177 +53,94 @@ Live GitHub Pages target: `https://the-singularity-labs.github.io/tailbox/`
   </tr>
 </table>
 
-## Intended Users & Scope
+---
 
-Tailbox is built for **non-technical users** who need simple, Dropbox-like browser or mobile access to files already shared on a Tailscale tailnet without installing the native Tailscale app, mounting WebDAV drives, or navigating terminal commands.
+## Who It's For
 
-### What Tailbox Replaces
-- **OS WebDAV mounting friction:** No Finder/Explorer/Linux WebDAV configuration or flaky SMB mounts over remote networks.
-- **Standalone file-browser servers:** Replaces running and maintaining Nextcloud, Filebrowser, or custom reverse proxies when your files already live on Taildrive.
-- **Cloud-drive web UIs for personal archives:** Provides a clean, private web and mobile interface to browse photos, PDFs, Office documents, eBooks, and videos directly from your own machines.
+- **Homelabbers sharing with friends & family:** Share a folder once with `tailscale drive share` and send loved ones a link. They sign in via a 3-step browser flow and browse photos, PDFs, Office docs, eBooks, and videos from any phone or locked-down laptop.
+- **What Tailbox replaces:** OS WebDAV mounting friction, standalone file-browser servers (Nextcloud/Filebrowser/Copyparty), and third-party cloud drives for personal archives.
+- **What Tailbox does not replace:** Two-way folder sync (use Syncthing/rclone), hardware-transcoding 4K media servers (use Plex/Jellyfin), or multi-terabyte backups.
 
-### What Tailbox Does Not Replace
-- **Two-way folder synchronization:** Use Syncthing, rclone, or native OS sync tools for offline local folder mirrors.
-- **Hardware-transcoding media servers:** High-bitrate 4K libraries and multi-client transcoding belong on Plex or Jellyfin.
-- **Real-time collaborative editing:** Office viewers (`.docx`, `.xlsx`, `.pptx`) are read-only local previews.
-- **Bulk multi-terabyte backups:** Browser traffic tunnels over Tailscale DERP WebSockets (`wss://`), which is ideal for browsing, reading, uploads, and moderate video streaming rather than full-disk backups.
+## Why "File Sharing Is All You Need"
 
-## How It Works (Double-Hop Architecture)
+With AI coding agents, personal software is shifting rapidly toward **self-contained single-file HTML web apps**—like [Bento Slides](https://bento.page) (`.bento.html` decks), SingleFile web archives, interactive calculators, and local dashboards.
 
-Because browsers cannot send CORS-free WebDAV requests (`PROPFIND`, `MKCOL`, `MOVE`, etc.) directly to `100.100.100.100:8080`, Tailbox runs a real Linux `tailscaled` daemon inside **`unkernel`** (WebAssembly Linux guest) in a Web Worker:
+When your software is a single `.html` file, you don't need a VPS, container orchestrator, or app store to distribute it to your family or team. Put those `.html` files in a Taildrive folder, and Tailbox's **sandboxed fullscreen HTML viewer** turns plain file sharing into a private, zero-server web app launcher—with scripts disabled by default and an opt-in opaque-origin sandbox when you want full interactivity.
 
-1. **Outer Hop (Host JS Tailscale):** Connects via `wss://` WebSockets through Tailscale DERP relays and routes guest traffic through one of your tailnet's existing **Exit Nodes**.
-2. **Inner Hop (Guest `aarch64` `tailscaled`):** Joins your tailnet using policy-routed `tailscale1` (`fwmark 0x52`) and exposes Taildrive's Quad100 endpoint (`http://100.100.100.100:8080`).
-3. **`AF_VSOCK:5000` Multiplexed Bridge (`taildrive-vsockd`):** A small static Go daemon streams WebDAV metadata and byte-range requests between the browser Worker and the guest with backpressure, cancellation, and stale-socket protection (`DisableKeepAlives: true` + 1-time retry on idempotent reads).
-4. **Service Worker Streaming Proxy (`public/sw.js`):** Serves `/__taildrive/...` with per-session token protection (`403` without token), HTTP `206 Partial Content` Range streaming, COOP/COEP header fallback for static hosts like GitHub Pages, and permanent caching for content-hashed Wasm assets (`ffmpeg-core`, `unkernel`) and the guest rootfs image.
+---
 
-## Why This Stack
+## Quick Start
 
-Every dependency in Tailbox was chosen to keep the app **100% static, zero-backend, fast to load, and maintainable long-term**:
+### 1. Tailscale Prerequisites (Host)
+1. At least one online machine advertising an **Exit Node** (`tailscale set --advertise-exit-node` and approved in Tailscale Admin).
+2. At least one folder shared with `tailscale drive share <name> <path>`.
+3. Tailscale ACL grants allowing your users' devices to use the Exit Node and access `tailscale.com/cap/drive`.
 
-- **Vite (Static SPA + ES Module Workers):** Builds cleanly to static files for GitHub Pages (with full subpath `BASE_URL` support), handles ES module Web Workers for `unkernel`, and automatically code-splits heavy viewer libraries into lazy chunks that only download when a user opens that file type.
-- **ArrowJS (`@arrow-js/core` v1):** Tiny, zero-virtual-DOM reactive UI runtime built directly on native tagged template literals (`html`, `reactive`, `component`). With no JSX compiler or framework runtime overhead, the core UI stays lightweight, binds native DOM and Web Component `CustomEvent`s directly, and keeps viewer contracts serializable and sandbox-ready.
-- **Web Awesome (`@awesome.me/webawesome`) + `lucide`:** Accessible, actively maintained MIT Web Components (successor to Shoelace) cherry-picked by module (`split-panel`, `breadcrumb`, `dialog`, `badge`, `skeleton`, `spinner`, `details`) paired with lightweight `lucide` SVG icons.
-- **`unkernel` + Alpine `aarch64` `tailscaled` + Go `AF_VSOCK` Bridge:** Running the official Linux `tailscaled` inside a browser Wasm guest is the only pure-frontend way to speak Taildrive's native Quad100 PeerAPI WebDAV protocol without standing up a sidecar server or Wisp proxy. The tiny static Go bridge keeps memory overhead minimal and safely isolates all HTTP traffic to `100.100.100.100:8080`.
-- **Service Worker (`public/sw.js`):** Solves three static-hosting constraints at once: Range-capable `206` media streaming straight to native `<video>`/`<audio>`/`<iframe>` elements, COOP/COEP isolation headers on hosts like GitHub Pages that ignore `_headers`, and persistent cache-first storage for large Wasm/rootfs binaries.
-- **Pure-Frontend Lazy Viewers (`@ffmpeg/ffmpeg`, `epubjs`, `docx-preview`, `xlsx`, `pptx-preview`, `marked` + `DOMPurify`, `highlight.js`):** Keeps initial page load small while rendering legacy videos, eBooks, and Office documents locally in the browser with zero third-party cloud preview servers or data leakage.
+### 2. Browser / Mobile Setup (User)
+1. Open **[Tailbox](https://the-singularity-labs.github.io/tailbox/)** (or install it via **Add to Home Screen** on iOS / Android).
+2. Click **Sign in with Tailscale** (optionally name your device, e.g. `mom-iphone`), pick your **Exit Node**, and approve folder access.
+3. Browse, upload, preview, **Copy Link** (supports Android PWA deep links `#/...`), or **Share File** via your phone's native Share Sheet.
 
-## Features
+---
 
-- **Warm Light & Dark Themes + List/Grid Views + Mobile PWA:** One-click Light/Dark mode toggle, switchable List and on-demand Photo/Video Thumbnail Grid views (per-file **Preview** button, folder-wide **Load Previews** queue, and persistent IndexedDB + memory LRU cache of downscaled WebP thumbnails), responsive desktop 3-pane workspace and single-pane mobile layout (`Shares`, `Files`, `Viewer`), installable on iOS and Android (`Add to Home Screen`).
-- **3-step guided setup:** Persistent random device name (`tailbox-<4hex>`, editable on Step 1), auto-opened Tailscale login tabs, one-tap Exit Node cards, opt-in `Remember this device` (OPFS/IndexedDB, never stores raw auth keys), and a default **24-hour session expiry**.
-- **Linkable hash (`#`) routing:** Shareable URLs pointing directly to any folder or file (for example `https://the-singularity-labs.github.io/tailbox/#/tailnet/nas/photos/trip.jpg`), plus one-click **Copy Link** buttons in the toolbar, rows, viewer header, and File Details drawer.
-- **Full WebDAV read/write:** Browse, upload (drag-and-drop or picker), create folders, rename/move, delete, download, and enforce Tailscale `ro` vs `rw` permissions.
-- **Built-in pure-frontend file viewers:**
-  - **Images:** `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.bmp`, `.avif` (zoom/pan + Blob fallback)
-  - **PDF:** Streaming iframe under COEP with `Reload as Blob` fallback
-  - **Native Audio/Video:** `.mp4`, `.webm`, `.mov`, `.mp3`, `.wav`, `.ogg`, `.flac`, `.m4a` (`206` Range scrubbing)
-  - **Legacy Video (lazy `@ffmpeg/ffmpeg` Wasm):** `.wmv`, `.flv`, `.avi`, `.mkv`, `.mpeg`, `.mpg`, `.3gp`, `.m2ts`, `.mts`, and `video/mp2t` `.ts` (remux-first, fast H.264/AAC fallback, cached by Service Worker)
-  - **eBooks (lazy `epubjs`):** `.epub` reader with chapters, font size controls, responsive paginated book spreads, and automatic last-page persistence
-  - **Microsoft Office (lazy):** `.docx` (`docx-preview`), `.xlsx`/`.xls`/`.ods` (`xlsx` multi-sheet table viewer), `.pptx` (`pptx-preview`)
-  - **HTML (Sandboxed):** `.html`, `.htm`, `.xhtml` rendered in an isolated `srcdoc` iframe with scripts disabled by default, opt-in opaque-origin **Enable Scripts** mode (for self-contained HTML apps/reports), and a **View Source** toggle
-  - **Markdown, Code, JSON/CSV & Hex:** `marked` + `DOMPurify`, `highlight.js`, collapsible JSON/CSV views, binary hex dump
-- **Diagnostics & Recovery:** **Details** drawer showing rich file metadata, live tunnel telemetry, diagnostic logs, and a **Reboot Tailscale Tunnel** button that cleanly restarts the guest VM and `tailscaled` without signing you out.
+## Key Features & Built-In Viewers
 
-## Tailscale Prerequisites
+All file previews run **100% locally in the browser** with zero third-party cloud preview servers:
 
-1. At least one online machine on your tailnet advertising an **Exit Node** and approved in Tailscale Admin (the same machine serving your Taildrive share can do both with `tailscale set --advertise-exit-node`).
-2. At least one machine sharing a folder with `tailscale drive share <name> <path>`.
-3. Tailscale ACL grants allowing authorized users' devices to use the Exit Node and access the Taildrive shares (`tailscale.com/cap/drive`).
-4. Recommended: in **Tailscale Admin Console -> Settings -> Device management -> Key expiry**, set key expiry to **1 day** so Tailscale also enforces daily re-authentication server-side.
+- **Images & Thumbnail Grid:** `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.bmp`, `.avif` with on-demand **Preview** / **Load Previews** queue and persistent IndexedDB WebP thumbnail cache.
+- **HTML (Sandboxed Fullscreen):** `.html`, `.htm`, `.xhtml` (including **SingleFile** archives and **Bento** decks up to 60 MB) with scripts off by default, opt-in opaque-origin **Enable Scripts**, **View Source**, and **Full Screen**.
+- **PDF (Inline):** Self-hosted `pdfjs-dist` canvas renderer with zoom controls (works inline on mobile Chrome/Safari without broken external redirects).
+- **Audio & Video:** Native `.mp4`, `.webm`, `.mov`, `.mp3`, `.wav`, `.ogg`, `.flac`, `.m4a` (`206` Range scrubbing) + lazy `@ffmpeg/ffmpeg` Wasm converter for `.wmv`, `.flv`, `.avi`, `.mkv`, `.mpeg`, `.mpg`, `.3gp`, `.m2ts`, `.mts`.
+- **eBooks & Office:** `.epub` (`epubjs` with chapter nav & last-page persistence), `.docx`, `.xlsx`/`.xls`/`.ods`, `.pptx`.
+- **Markdown, Code, Data & Binary:** `marked` + `DOMPurify`, `highlight.js`, collapsible JSON/CSV tables, and hex dump.
+- **Navigation & Sharing:** Click the **Tailbox** logo to return home, Android **Back** button history navigation, **Copy Link** deep links, and **Share File** (OS native Share Sheet in Details).
 
-## Local Development
+For deep dives on the **Double-Hop Wasm Architecture**, **Local Development**, **Building the Guest Rootfs**, and **Headscale E2E Testing**, see [**docs/architecture.md**](docs/architecture.md).
 
-```bash
-npm install
-npm run dev          # Serves http://127.0.0.1:5173/ (demo mode: /?mock=1)
-npm run test:unit    # Vitest unit tests
-npm run typecheck    # TypeScript check
-npm run build        # Production build to dist/
-```
+---
 
-### Rebuild the Guest Rootfs Image
-
-Requires Docker / OrbStack (`aarch64` Alpine `3.21` + `tailscaled` + `taildrive-vsockd`):
-
-```bash
-./guest/build-rootfs.sh
-```
-
-### Go Bridge Tests
-
-```bash
-cd guest/vsockd
-go test -v -race ./...
-```
-
-### Local Headscale Integration Harness & E2E Tests
-
-Run a self-contained SQLite-backed Headscale `0.29.3` tailnet with Docker Compose (or Nix via `nix run ./test-harness/headscale#headscale-harness`):
-
-```bash
-./test-harness/headscale/bootstrap.sh
-npm run test:e2e:headscale
-./test-harness/headscale/down.sh
-```
-
-Run desktop + mobile UI E2E tests (mock mode, no Tailscale needed):
-
-```bash
-npx playwright test e2e/tactical-ui.spec.ts
-```
-
-## Deploying to GitHub Pages
-
-The workflow at `.github/workflows/deploy-pages.yml` builds the `aarch64` guest rootfs image (`./guest/build-rootfs.sh`), bundles all static JS/CSS/Wasm/icon assets with zero external CDN dependencies, and deploys `dist/` to GitHub Pages on every push to `main`.
-
-1. Push this repo to `https://github.com/The-Singularity-Labs/tailbox`.
-2. In GitHub **Settings -> Pages**, set **Source** to **GitHub Actions**.
-3. Open `https://the-singularity-labs.github.io/tailbox/`.
-
-## FAQ & Common Misconceptions
+## FAQ
 
 ### Why do I need an Exit Node just to reach another machine on my own tailnet?
-Browsers cannot open raw UDP sockets or arbitrary TCP sockets, and Tailscale's lightweight JavaScript/Wasm client only speaks outbound `wss://` to Tailscale's control plane and DERP relays (it does not implement Taildrive's PeerAPI or `100.100.100.100:8080` WebDAV translator). To run the real Linux `tailscaled` daemon inside the `unkernel` guest without deploying a custom server-side Wisp or WebSocket proxy, the outer JS Tailscale hop routes the guest's outbound TCP `:443` control/DERP connections through an existing Exit Node on your tailnet. No extra box is required: the machine already serving your Taildrive share is running `tailscaled`, so running `tailscale set --advertise-exit-node` on that same host and approving it in Tailscale Admin is enough.
+Browsers cannot open raw UDP or arbitrary TCP sockets, and Tailscale's lightweight JS client only speaks outbound `wss://` to Tailscale's control plane and DERP relays (it does not implement Taildrive's PeerAPI or `100.100.100.100:8080`). Routing the guest's outbound `:443` connections through an existing Exit Node lets Tailbox run unmodified Linux `tailscaled` inside `unkernel` without deploying a custom server-side Wisp proxy. The same machine serving your Taildrive share can also act as the Exit Node (`tailscale set --advertise-exit-node`).
 
 ### Will a Mullvad VPN Exit Node work?
-**No.** Mullvad exit nodes only accept direct UDP WireGuard connections and do not register on Tailscale's DERP relay servers (`HomeDERP = 0`). Because web browsers cannot send raw UDP packets, Tailbox's outer hop must relay all WireGuard traffic over Tailscale DERP WebSockets (`wss://`). You need a standard Tailscale Exit Node (such as a home NAS, Raspberry Pi, Apple TV, Mac, or Linux VM running `tailscale set --advertise-exit-node`), which connects to DERP normally.
+**No.** Mullvad exit nodes only accept direct UDP WireGuard connections and do not register on Tailscale's DERP relay servers (`HomeDERP = 0`). Because browsers cannot send raw UDP packets, Tailbox's outer hop must relay WireGuard over Tailscale DERP WebSockets (`wss://`). Use any standard Tailscale Exit Node (home NAS, Mac, Linux box, Raspberry Pi, or Apple TV).
 
 ### Why does signing in register two devices (`tailbox-<hex>` and `tailbox-<hex>-drive`)?
-Each hop is an independent Tailscale node with a distinct job:
-- `tailbox-<hex>` (**Outer Hop**): Runs in browser JavaScript over DERP WebSockets to provide outbound network egress via your Exit Node.
-- `tailbox-<hex>-drive` (**Inner Hop**): Runs stock Linux `tailscaled` inside the Wasm VM (`tailscale1`, policy-routed via `fwmark 0x52`) to negotiate PeerAPI sessions and serve Quad100 (`100.100.100.100:8080`).
+Each hop is an independent Tailscale node:
+- `tailbox-<hex>` (**Outer Hop**): Runs in browser JS over DERP WebSockets to provide network egress via your Exit Node.
+- `tailbox-<hex>-drive` (**Inner Hop**): Runs stock Linux `tailscaled` inside the Wasm VM to negotiate PeerAPI sessions and serve Quad100 (`100.100.100.100:8080`).
 
-When `Remember this device` is enabled (the default), both node identities are persisted locally in OPFS/IndexedDB so reloading the page reuses the exact same two devices instead of creating duplicates.
-
-### Why not just run FileBrowser, Copyparty, or Nextcloud behind `tailscale serve`?
-If all your files live on one server and you want a daemon running 24/7 on that box, those are great tools. Tailbox solves a different problem:
-1. **Zero extra software on your hosts:** Any machine already sharing folders with native `tailscale drive share` works out of the box.
-2. **Multi-machine aggregation:** Quad100 (`100.100.100.100:8080`) aggregates shares across *every* machine on your tailnet under one unified folder tree rather than one web server per host.
-3. **Clientless access from locked-down devices:** Works in a standard browser tab when you cannot install the native Tailscale client or mount OS WebDAV drives.
+When `Remember this device` is enabled (the default), both identities are persisted locally in OPFS/IndexedDB so reloads reuse the same two devices.
 
 ### Does my data pass through GitHub Pages or any third-party server?
-**No.** GitHub Pages only serves static HTML, JS, CSS, Wasm, and the read-only Alpine rootfs image. Once loaded, your Tailscale keys live exclusively in your browser's local storage (OPFS/IndexedDB), and all file metadata and byte streams stay end-to-end encrypted inside WireGuard tunnels over Tailscale DERP between your browser, your Exit Node, and your Taildrive peers. Even legacy video conversion (`@ffmpeg/ffmpeg`), EPUB rendering, and Office previews execute 100% locally in WebAssembly.
+**No.** GitHub Pages only serves static HTML, JS, CSS, Wasm, and the read-only Alpine rootfs image. Keys stay in your browser's local storage, and all file streams stay end-to-end encrypted inside WireGuard tunnels over Tailscale DERP between your browser, your Exit Node, and your Taildrive peers.
 
 ### What if I don't trust a hosted `github.io` URL with a tailnet login?
-You shouldn't have to:
-- **Self-host the static build anywhere:** Run `npm run build` and serve `dist/` from an internal Caddy/Nginx box, `tailscale serve`, Cloudflare Pages, or S3.
-- **Lock down Tailbox nodes with Tailscale ACLs:** Assign a tag or scope permissions so Tailbox devices can *only* use Exit Nodes and access specific Taildrive shares (with zero SSH or general LAN/port access):
+- **Self-host `dist/` anywhere:** Run `npm run build` and serve `dist/` from Caddy, Nginx, `tailscale serve`, Cloudflare Pages, or S3.
+- **Lock down Tailbox nodes with Tailscale ACLs:**
 
 ```json
 {
-  "tagOwners": {
-    "tag:tailbox": ["autogroup:admin"]
-  },
-  "acls": [
-    {
-      "action": "accept",
-      "src": ["tag:tailbox"],
-      "dst": ["autogroup:internet:*"]
-    }
-  ],
-  "grants": [
-    {
-      "src": ["tag:tailbox"],
-      "dst": ["tag:nas"],
-      "app": {
-        "tailscale.com/cap/drive": [{ "shares": ["media", "docs"], "access": "ro" }]
-      }
-    }
-  ]
+  "tagOwners": { "tag:tailbox": ["autogroup:admin"] },
+  "acls": [{ "action": "accept", "src": ["tag:tailbox"], "dst": ["autogroup:internet:*"] }],
+  "grants": [{
+    "src": ["tag:tailbox"],
+    "dst": ["tag:nas"],
+    "app": { "tailscale.com/cap/drive": [{ "shares": ["media", "docs"], "access": "ro" }] }
+  }]
 }
 ```
 
-### Isn't downloading a Linux kernel + rootfs (~68 MB) in the browser huge?
-On the very first visit, the browser downloads `unkernel.wasm` (~13 MB) and `taildrive-rootfs.erofs` (~55 MB) (plus `@ffmpeg/core` ~35 MB only if you open a legacy `.wmv`/`.flv`/`.avi`/`.mkv` video). The Service Worker caches all of these permanently (`cache-first`, busted automatically by SHA-256 hash on updates), so subsequent visits boot straight from local disk cache with zero re-download.
+### Isn't downloading a Linux kernel + rootfs (~68 MB) huge?
+Only on the very first visit (`unkernel.wasm` ~13 MB + `taildrive-rootfs.erofs` ~55 MB). The Service Worker caches them permanently (`cache-first`, busted automatically by SHA-256 hash on updates), so subsequent visits boot straight from disk cache.
 
-### Why didn't you just compile `tailscaled` to Wasm (`GOOS=js GOARCH=wasm`) instead of booting Linux?
-Tailscale's `js/wasm` build (used by Tailscale SSH Console) strips out the OS-dependent `taildrive` Quad100 listener and `PeerAPI` filesystem plumbing, and browser `fetch()` cannot issue cross-origin WebDAV methods (`PROPFIND`, `MKCOL`, `MOVE`) without CORS preflight support that Taildrive does not send. Running unmodified `aarch64` `tailscaled` inside `unkernel` and bridging over in-memory `AF_VSOCK` avoids maintaining a custom Go fork of Tailscale while keeping 100% compatibility with upstream Taildrive.
+### Who can use Tailbox under the Hippocratic License 3.0 + GPL-2.0?
+Nearly everyone—homelabbers, families, hobbyists, researchers, and normal businesses. Because Tailbox is a static client-side SPA for browsing your own Taildrive files, everyday personal and commercial use is completely fine. The **Hippocratic License 3.0** (`eco-mil-my-sup-sv-tal`) on Tailbox's first-party code only prohibits harmful uses such as military/weapons systems, fossil-fuel extraction, mass surveillance, or human-rights violations. Third-party runtime binaries (`unkernel.wasm`, `@ffmpeg/core`, Alpine rootfs) remain strictly under their own upstream licenses (including `GPL-2.0`) with zero extra restrictions. See [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for full notices.
 
-### What are the throughput and mobile background limits?
-- **Throughput:** Because browsers lack raw UDP sockets, traffic always relays over WebSockets (`wss://`) via Tailscale DERP rather than direct peer-to-peer UDP. Browsing, reading EPUBs/PDFs/Office docs, uploading files, and streaming standard 720p/1080p video work well; saturating gigabit LAN speeds or streaming high-bitrate 4K remuxes is not the goal.
-- **Mobile tab suspension:** Mobile OSes (especially iOS Safari/PWA) aggressively freeze backgrounded tabs and Web Workers after ~30 seconds. Keep Tailbox in the foreground during large uploads; if the OS suspends the tunnel while backgrounded, use **Details -> Reboot Tailscale Tunnel** (or reload) to reconnect.
+---
 
 ## License
 
-This project is licensed under the [Hippocratic License 3.0](LICENSE.md) (`eco-mil-my-sup-sv-tal`).
+Tailbox's original first-party code is licensed under the [Hippocratic License 3.0](LICENSE.md) (`eco-mil-my-sup-sv-tal`). Third-party libraries, WebAssembly modules, and guest Linux binaries remain under their respective upstream licenses—see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) and [`public/licenses/GPL-2.0.txt`](public/licenses/GPL-2.0.txt).

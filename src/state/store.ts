@@ -151,6 +151,8 @@ export type AppState = {
   theme: 'light' | 'dark';
   connectionDrawerOpen: boolean;
   inspectorDrawerOpen: boolean;
+  sharingPath: string;
+  readyShareFilePath: string;
   canInstallPwa: boolean;
   isIosSafariInstallable: boolean;
   lastError: string;
@@ -322,6 +324,8 @@ export const state = reactive<AppState>({
   theme: initialTheme,
   connectionDrawerOpen: !isMockParam,
   inspectorDrawerOpen: false,
+  sharingPath: '',
+  readyShareFilePath: '',
   canInstallPwa: false,
   isIosSafariInstallable: detectIosSafariInstallable(),
   lastError: '',
@@ -566,21 +570,77 @@ export function announce(msg: string): void {
 
 export function parseHashPath(): string {
   if (typeof window === 'undefined') return '';
-  const raw = window.location.hash.replace(/^#/, '').trim();
+  const hashRaw = window.location.hash.replace(/^#/, '').trim();
+  const queryRaw = new URLSearchParams(window.location.search).get('open')?.trim() || '';
+  const raw = hashRaw || queryRaw;
   if (!raw || raw === '/') return '';
   const decoded = decodeHrefPath(raw.startsWith('/') ? raw : `/${raw}`);
   return decoded === '/' ? '' : decoded;
 }
 
-export function syncHashToPath(path: string): void {
+export function syncHashToPath(path: string, opts?: { replace?: boolean }): void {
   if (typeof window === 'undefined') return;
   const target = !path || path === '/' ? '' : `#${encodeTaildriveHref(path)}`;
   if (window.location.hash === target) return;
   try {
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${target}`);
+    const nextUrl = `${window.location.pathname}${window.location.search}${target}`;
+    if (opts?.replace) {
+      window.history.replaceState({ tailboxPath: path || '/' }, '', nextUrl);
+    } else {
+      window.history.pushState({ tailboxPath: path || '/' }, '', nextUrl);
+    }
   } catch {
     // ignore restricted history environments
   }
+}
+
+export async function goHome(): Promise<void> {
+  state.activeDialog = 'none';
+  state.inspectorDrawerOpen = false;
+  state.connectionDrawerOpen = false;
+  state.viewerMaximized = false;
+  state.activeTabPath = '';
+  state.selectedPath = '';
+  state.mobilePane = 'files';
+  if (state.quad100Ok || state.mode === 'mock') {
+    await navigateTo('/');
+  } else {
+    syncHashToPath('/');
+  }
+}
+
+export async function handlePopState(): Promise<void> {
+  if (state.activeDialog !== 'none') {
+    state.activeDialog = 'none';
+    return;
+  }
+  if (state.inspectorDrawerOpen) {
+    state.inspectorDrawerOpen = false;
+    return;
+  }
+  if (state.connectionDrawerOpen) {
+    state.connectionDrawerOpen = false;
+    return;
+  }
+  if (state.viewerMaximized) {
+    state.viewerMaximized = false;
+    return;
+  }
+  if (!state.quad100Ok && state.mode !== 'mock') return;
+  const target = parseHashPath();
+  if (!target || target === '/') {
+    state.activeTabPath = '';
+    state.mobilePane = 'files';
+    await navigateTo('/', { skipHash: true });
+    return;
+  }
+  if (target.endsWith('/')) {
+    state.activeTabPath = '';
+    state.mobilePane = 'files';
+    await navigateTo(target, { skipHash: true });
+    return;
+  }
+  await openDeepLink(target, { skipHash: true });
 }
 
 export function buildShareLink(path: string): string {
@@ -617,16 +677,98 @@ export async function copyDirectLink(path: string): Promise<void> {
   }
 }
 
-export async function openDeepLink(targetPath: string): Promise<void> {
+let cachedShareFile: { path: string; file: File } | null = null;
+const MAX_NATIVE_SHARE_BYTES = 50 * 1024 * 1024;
+
+export async function shareNativeFile(item: {
+  path: string;
+  name: string;
+  size: number;
+  mimeType: string;
+}): Promise<void> {
+  const nav = typeof navigator !== 'undefined' ? navigator : null;
+  if (!nav || typeof nav.share !== 'function') {
+    await copyDirectLink(item.path);
+    return;
+  }
+
+  // If the file was already downloaded and is awaiting a fresh user gesture, share it synchronously.
+  if (cachedShareFile && cachedShareFile.path === item.path && state.readyShareFilePath === item.path) {
+    const file = cachedShareFile.file;
+    try {
+      await nav.share({ files: [file], title: item.name });
+      cachedShareFile = null;
+      state.readyShareFilePath = '';
+      state.lastSuccess = `Shared ${item.name}`;
+      return;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      cachedShareFile = null;
+      state.readyShareFilePath = '';
+    }
+  }
+
+  if (item.size > MAX_NATIVE_SHARE_BYTES) {
+    state.lastError = 'File exceeds 50 MB native share limit. Use Download instead.';
+    return;
+  }
+
+  const tr = getTransport();
+  if (!tr) return;
+
+  state.sharingPath = item.path;
+  state.lastError = '';
+  try {
+    const readLen = item.size > 0 ? item.size : MAX_NATIVE_SHARE_BYTES;
+    const bytes = await tr.readRange(item.path, 0, readLen);
+    const file = new File([new Uint8Array(bytes)], item.name, {
+      type: item.mimeType || 'application/octet-stream',
+    });
+
+    const canShareFiles = typeof nav.canShare === 'function' && nav.canShare({ files: [file] });
+    if (canShareFiles) {
+      try {
+        await nav.share({ files: [file], title: item.name });
+        cachedShareFile = null;
+        state.readyShareFilePath = '';
+        state.lastSuccess = `Shared ${item.name}`;
+        announce(`Shared ${item.name}`);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          cachedShareFile = { path: item.path, file };
+          state.readyShareFilePath = item.path;
+          state.lastSuccess = `File ready. Tap "Tap to Share Ready File" to open share sheet.`;
+          return;
+        }
+        throw err;
+      }
+      return;
+    }
+
+    await nav.share({
+      title: item.name,
+      url: buildDirectTaildriveUrl(item.path),
+    });
+    state.lastSuccess = `Shared link for ${item.name}`;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') return;
+    state.lastError = err instanceof Error ? err.message : String(err);
+  } finally {
+    state.sharingPath = '';
+  }
+}
+
+export async function openDeepLink(targetPath: string, opts?: { skipHash?: boolean }): Promise<void> {
   const t = getTransport();
   if (!t) return;
   const norm = normalizePath(targetPath);
   if (!norm || norm === '/') {
-    await navigateTo('/');
+    await navigateTo('/', opts);
     return;
   }
   if (norm.endsWith('/')) {
-    await navigateTo(norm);
+    await navigateTo(norm, opts);
     return;
   }
   const segs = norm.split('/').filter(Boolean);
@@ -636,18 +778,18 @@ export async function openDeepLink(targetPath: string): Promise<void> {
   const cached = state.entries.find((e) => e.path === norm || e.path === `${norm}/`);
   if (cached) {
     if (cached.isDirectory) {
-      await navigateTo(cached.path);
+      await navigateTo(cached.path, opts);
     } else {
-      openFileTab(cached);
+      openFileTab(cached, opts);
     }
     return;
   }
   try {
     const entry = await t.stat(norm);
     if (entry.isDirectory) {
-      await navigateTo(entry.path);
+      await navigateTo(entry.path, opts);
     } else {
-      openFileTab(entry);
+      openFileTab(entry, opts);
     }
   } catch (err) {
     state.lastError = err instanceof Error ? err.message : String(err);
@@ -1365,13 +1507,13 @@ export function createFileBridge(meta: FileMetadataDTO): FileAccessBridge {
   };
 }
 
-export function openFileTab(entry: TaildriveEntry): void {
+export function openFileTab(entry: TaildriveEntry, opts?: { skipHash?: boolean }): void {
   if (entry.isDirectory) return;
   const existing = state.openTabs.find((t) => t.path === entry.path);
   if (existing) {
     state.activeTabPath = existing.path;
     state.mobilePane = 'viewer';
-    syncHashToPath(existing.path);
+    if (!opts?.skipHash) syncHashToPath(existing.path);
     return;
   }
   const meta: FileMetadataDTO = {
@@ -1390,7 +1532,7 @@ export function openFileTab(entry: TaildriveEntry): void {
   ];
   state.activeTabPath = entry.path;
   state.mobilePane = 'viewer';
-  syncHashToPath(entry.path);
+  if (!opts?.skipHash) syncHashToPath(entry.path);
   announce(`Opened ${entry.name} in ${plugin.label} viewer`);
 }
 

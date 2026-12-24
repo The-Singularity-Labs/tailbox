@@ -1,5 +1,5 @@
 import { html } from '@arrow-js/core';
-import { state, toggleTheme } from '../state/store.ts';
+import { goHome, state, toggleTheme } from '../state/store.ts';
 import { svgEl } from './icons.ts';
 
 function statusText(): string {
@@ -19,14 +19,20 @@ function statusDotClass(): string {
 
 export const TelemetryBar = () => html`
   <header class="tac-topbar" role="banner">
-    <div class="tac-brand">
+    <button
+      type="button"
+      class="tac-brand tac-brand-btn"
+      data-testid="btn-brand-home"
+      title="Return home"
+      @click="${() => void goHome()}"
+    >
       <img class="tac-brand-mark" src="${`${import.meta.env.BASE_URL}icons/tailbox.svg`}" alt="Tailbox" />
       <span>Tailbox</span>
       ${() =>
         state.mode === 'mock'
           ? [html`<wa-badge variant="neutral" class="tac-access-badge">Demo</wa-badge>`.key('demo-badge')]
           : []}
-    </div>
+    </button>
 
     <button
       class="tac-pill tac-pill-btn tac-pill-compact-mobile"

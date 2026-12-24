@@ -1,4 +1,5 @@
 {
+  "id": "./",
   "name": "Tailbox",
   "short_name": "Tailbox",
   "description": "Private family file browser for Tailscale Taildrive",
@@ -6,6 +7,9 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  },
   "background_color": "#F4F6F8",
   "theme_color": "#F4F6F8",
   "icons": [

@@ -243,3 +243,48 @@ test('Mobile viewport (390x844): single-pane nav, single-tap open, drawer fit, n
   expect(errors).toEqual([]);
   expect(externalRequests).toEqual([]);
 });
+
+test('Home button, browser Back history, ?open= deep link, and native Share File', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).__sharedCalls = [];
+    Object.defineProperty(navigator, 'canShare', {
+      configurable: true,
+      value: (data: any) => Boolean(data?.files?.length),
+    });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (data: any) => {
+        (window as any).__sharedCalls.push({
+          title: data?.title,
+          fileCount: data?.files?.length ?? 0,
+          fileName: data?.files?.[0]?.name ?? '',
+          fileSize: data?.files?.[0]?.size ?? 0,
+        });
+      },
+    });
+  });
+
+  // ?open= query deep-link opens target file directly
+  await page.goto('/?mock=1&open=/taildrive.test/nas-01/mediarw/notes.md');
+  await expect(page.getByTestId('entry-table')).toContainText('notes.md');
+  await expect(page.getByTestId('viewer-body')).toContainText('Tactical Field Notes');
+
+  // Open File Details and trigger native Share File
+  await page.getByTestId('btn-open-inspector').click();
+  await expect(page.getByTestId('drawer-inspector')).toHaveClass(/open/);
+  await page.getByTestId('btn-inspector-share-file').click();
+  await expect(page.getByTestId('banner-ok')).toContainText('Shared notes.md');
+  const shared = await page.evaluate(() => (window as any).__sharedCalls);
+  expect(shared).toHaveLength(1);
+  expect(shared[0].fileName).toBe('notes.md');
+  expect(shared[0].fileSize).toBeGreaterThan(0);
+
+  // Clicking Tailbox brand returns home and closes inspector
+  await page.getByTestId('btn-brand-home').click();
+  await expect(page.getByTestId('drawer-inspector')).not.toHaveClass(/open/);
+  await expect(page.getByTestId('entry-table')).toContainText('taildrive.test');
+
+  // Browser Back returns to the previous folder/file
+  await page.goBack();
+  await expect(page.getByTestId('entry-table')).toContainText('notes.md');
+});
