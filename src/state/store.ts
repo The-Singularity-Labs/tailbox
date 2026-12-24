@@ -30,10 +30,13 @@ import {
   getTagsForPath,
   initSearchIndex,
   listAllTags,
+  parseSearchQuery,
   removeIndexedPath,
   removeTag,
   searchIndex,
   upsertEntries,
+  type IndexStats,
+  type ParsedSearchQuery,
   type SearchHit,
   type TagSummary,
 } from '../storage/search-index.ts';
@@ -46,6 +49,14 @@ export interface ExitNodeOption {
   hostname: string;
   address: string;
   online: boolean | null;
+}
+
+export interface IndexShareOption {
+  path: string;
+  tailnet: string;
+  machine: string;
+  share: string;
+  access: 'ro' | 'rw' | 'unknown';
 }
 
 export interface TransferItem {
@@ -174,9 +185,13 @@ export type AppState = {
   announcement: string;
   logs: string[];
 
-  // Local SQLite FTS5 search index & custom tags
+  // Local search index & custom tags
   indexFileCount: number;
+  indexFolderCount: number;
+  indexTotalItems: number;
+  indexContentBytes: number;
   indexTagCount: number;
+  indexTaggedItemCount: number;
   indexLastUpdated: number;
   indexByteLength: number;
   indexFoldersScanned: number;
@@ -185,7 +200,9 @@ export type AppState = {
   indexPercent: number;
   indexing: boolean;
   indexingProgress: string;
-  globalSearchMode: boolean;
+  availableIndexShares: IndexShareOption[];
+  loadingIndexShares: boolean;
+  selectedIndexShares: string[];
   activeTagFilter: string;
   allTags: TagSummary[];
   tagsVersion: number;
@@ -259,6 +276,29 @@ function loadInitialViewMode(): 'list' | 'grid' {
     // ignore storage errors
   }
   return 'list';
+}
+
+const INDEX_SHARES_KEY = 'tailbox_index_shares_v1';
+
+function loadSelectedIndexShares(): string[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(INDEX_SHARES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.startsWith('/')) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSelectedIndexShares(paths: string[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(INDEX_SHARES_KEY, JSON.stringify(paths));
+  } catch {
+    // ignore quota errors
+  }
 }
 
 function syncDocumentTheme(theme: 'light' | 'dark'): void {
@@ -367,7 +407,11 @@ export const state = reactive<AppState>({
   logs: [],
 
   indexFileCount: 0,
+  indexFolderCount: 0,
+  indexTotalItems: 0,
+  indexContentBytes: 0,
   indexTagCount: 0,
+  indexTaggedItemCount: 0,
   indexLastUpdated: 0,
   indexByteLength: 0,
   indexFoldersScanned: 0,
@@ -376,7 +420,9 @@ export const state = reactive<AppState>({
   indexPercent: 0,
   indexing: false,
   indexingProgress: '',
-  globalSearchMode: false,
+  availableIndexShares: [],
+  loadingIndexShares: false,
+  selectedIndexShares: loadSelectedIndexShares(),
   activeTagFilter: '',
   allTags: [],
   tagsVersion: 0,
@@ -1220,12 +1266,12 @@ export async function wipeAndLogout(): Promise<void> {
 }
 
 export async function restoreSavedSession(): Promise<void> {
-  // Only load persisted SQLite Wasm if an index or custom tags already exist.
+  // Only load persisted search index Wasm if an index or custom tags already exist.
   try {
     const rawMeta = typeof localStorage !== 'undefined' ? localStorage.getItem('tailbox_sqlite_meta_v1') : null;
     if (rawMeta) {
-      const meta = JSON.parse(rawMeta) as { fileCount?: number; tagCount?: number };
-      if ((meta.fileCount ?? 0) > 0 || (meta.tagCount ?? 0) > 0) {
+      const meta = JSON.parse(rawMeta) as { totalItems?: number; fileCount?: number; tagCount?: number };
+      if ((meta.totalItems ?? meta.fileCount ?? 0) > 0 || (meta.tagCount ?? 0) > 0) {
         void refreshIndexState();
       }
     }
@@ -1435,12 +1481,10 @@ export async function deleteEntry(targetPath: string): Promise<void> {
     state.activeDialog = 'none';
     if (state.selectedPath === targetPath) state.selectedPath = '';
     closeTab(targetPath);
-    if (state.indexFileCount > 0 || state.indexTagCount > 0) {
+    if (state.indexTotalItems > 0 || state.indexTagCount > 0) {
       void removeIndexedPath(targetPath)
         .then((stats) => {
-          state.indexFileCount = stats.fileCount;
-          state.indexTagCount = stats.tagCount;
-          state.indexByteLength = stats.byteLength;
+          applyIndexStats(stats);
           return listAllTags();
         })
         .then((tags) => {
@@ -1633,11 +1677,36 @@ export function switchTabPlugin(path: string, pluginId: string): void {
   state.openTabs = state.openTabs.map((t) => (t.path === path ? { ...t, pluginId } : t));
 }
 
-// --- Local SQLite FTS5 Search Index & Custom Tags ---
+// --- Local Search Index & Custom Tags ---
+
+export interface UnifiedSearchResult {
+  path: string;
+  name: string;
+  parent: string;
+  size: number;
+  lastModified: string;
+  isDirectory: boolean;
+  tags: string[];
+  inCurrentFolder: boolean;
+  entry?: TaildriveEntry;
+}
 
 let indexAbortFlag = false;
 let searchSeq = 0;
 const itemTagsMap = new Map<string, string[]>();
+
+function applyIndexStats(stats: IndexStats, opts?: { keepByteLengthIfZero?: boolean }): void {
+  state.indexFileCount = stats.fileCount;
+  state.indexFolderCount = stats.folderCount;
+  state.indexTotalItems = stats.totalItems;
+  state.indexContentBytes = stats.totalContentBytes;
+  state.indexTagCount = stats.tagCount;
+  state.indexTaggedItemCount = stats.taggedItemCount;
+  state.indexLastUpdated = stats.lastIndexedAt;
+  if (!opts?.keepByteLengthIfZero || stats.byteLength > 0) {
+    state.indexByteLength = stats.byteLength;
+  }
+}
 
 export function getCachedTagsForPath(path: string): string[] {
   // Reading tagsVersion keeps callers reactive without nested selectedPath mutations
@@ -1645,25 +1714,77 @@ export function getCachedTagsForPath(path: string): string[] {
   return itemTagsMap.get(path) ?? [];
 }
 
-export function isRichSearchQuery(q: string): boolean {
-  const trimmed = q.trim();
-  if (!trimmed) return false;
-  return /(^|\s)(tag:|ext:|#[a-zA-Z0-9._-])/i.test(trimmed);
+export function isSearchActive(): boolean {
+  return state.filterQuery.trim().length > 0 || Boolean(state.activeTagFilter);
 }
 
-export function isIndexSearchActive(): boolean {
-  if (state.activeTagFilter) return true;
-  if (state.globalSearchMode && state.filterQuery.trim().length > 0) return true;
-  return isRichSearchQuery(state.filterQuery);
+function matchesInViewEntry(entry: TaildriveEntry, parsed: ParsedSearchQuery): boolean {
+  const dot = entry.name.lastIndexOf('.');
+  const ext = !entry.isDirectory && dot > 0 ? entry.name.slice(dot + 1).toLowerCase() : '';
+  if (parsed.exts.length > 0 && (entry.isDirectory || !parsed.exts.includes(ext))) {
+    return false;
+  }
+  const entryTags = getCachedTagsForPath(entry.path);
+  if (parsed.tags.length > 0 && !parsed.tags.every((t) => entryTags.includes(t))) {
+    return false;
+  }
+  const lowerName = entry.name.toLowerCase();
+  for (const tok of parsed.freeTokens) {
+    if (!lowerName.includes(tok) && !entryTags.some((tg) => tg.includes(tok))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function unifiedSearchResults(): UnifiedSearchResult[] {
+  const parsed = parseSearchQuery(state.filterQuery, state.activeTagFilter);
+  const inView = state.entries.filter((e) => matchesInViewEntry(e, parsed));
+  const dir = state.sortDir === 'asc' ? 1 : -1;
+  inView.sort((a, b) => {
+    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+    if (state.sortField === 'size') return (a.size - b.size) * dir;
+    if (state.sortField === 'lastModified') return a.lastModified.localeCompare(b.lastModified) * dir;
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) * dir;
+  });
+
+  const results: UnifiedSearchResult[] = [];
+  const seen = new Set<string>();
+  for (const e of inView) {
+    seen.add(e.path);
+    results.push({
+      path: e.path,
+      name: e.name,
+      parent: state.currentPath,
+      size: e.size,
+      lastModified: e.lastModified,
+      isDirectory: e.isDirectory,
+      tags: getCachedTagsForPath(e.path),
+      inCurrentFolder: true,
+      entry: e,
+    });
+  }
+  for (const hit of state.searchResults) {
+    if (seen.has(hit.path)) continue;
+    seen.add(hit.path);
+    results.push({
+      path: hit.path,
+      name: hit.name,
+      parent: hit.parent,
+      size: hit.size,
+      lastModified: hit.lastModified,
+      isDirectory: hit.isDir,
+      tags: hit.tags,
+      inCurrentFolder: false,
+    });
+  }
+  return results;
 }
 
 async function refreshIndexState(): Promise<void> {
   try {
     const stats = await initSearchIndex();
-    state.indexFileCount = stats.fileCount;
-    state.indexTagCount = stats.tagCount;
-    state.indexByteLength = stats.byteLength;
-    state.indexLastUpdated = stats.lastIndexedAt;
+    applyIndexStats(stats);
     state.allTags = await listAllTags();
     const entries = await getAllTagEntries();
     itemTagsMap.clear();
@@ -1674,7 +1795,7 @@ async function refreshIndexState(): Promise<void> {
     }
     state.tagsVersion++;
   } catch (err) {
-    pushLog(`SQLite index init warning: ${err instanceof Error ? err.message : String(err)}`);
+    pushLog(`Search index init warning: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -1694,9 +1815,13 @@ export async function refreshSelectedItemTags(path?: string): Promise<void> {
   }
 }
 
-export async function runGlobalSearch(): Promise<void> {
+export async function runUnifiedSearch(): Promise<void> {
   const seq = ++searchSeq;
-  if (!isIndexSearchActive()) {
+  if (!isSearchActive()) {
+    state.searchResults = [];
+    return;
+  }
+  if (state.indexTotalItems === 0 && state.indexTagCount === 0) {
     state.searchResults = [];
     return;
   }
@@ -1706,17 +1831,14 @@ export async function runGlobalSearch(): Promise<void> {
     state.searchResults = hits;
   } catch (err) {
     if (seq !== searchSeq) return;
-    pushLog(`SQLite FTS search error: ${err instanceof Error ? err.message : String(err)}`);
+    pushLog(`Search index query error: ${err instanceof Error ? err.message : String(err)}`);
     state.searchResults = [];
   }
 }
 
 export function setActiveTagFilter(tag: string): void {
   state.activeTagFilter = state.activeTagFilter === tag ? '' : tag;
-  if (state.activeTagFilter) {
-    state.globalSearchMode = true;
-  }
-  void runGlobalSearch();
+  void runUnifiedSearch();
 }
 
 export async function addTagToPath(
@@ -1728,9 +1850,7 @@ export async function addTagToPath(
   if (!path || !clean) return;
   try {
     const { tags, stats } = await addTag(path, clean, entryMeta);
-    state.indexFileCount = stats.fileCount;
-    state.indexTagCount = stats.tagCount;
-    state.indexByteLength = stats.byteLength;
+    applyIndexStats(stats);
     itemTagsMap.set(path, tags);
     state.tagsVersion++;
     state.allTags = await listAllTags();
@@ -1738,8 +1858,8 @@ export async function addTagToPath(
       state.selectedItemTags = tags;
     }
     state.tagInputValue = '';
-    if (isIndexSearchActive()) {
-      await runGlobalSearch();
+    if (isSearchActive()) {
+      await runUnifiedSearch();
     }
     announce(`Added tag ${clean}`);
   } catch (err) {
@@ -1751,9 +1871,7 @@ export async function removeTagFromPath(path: string, tag: string): Promise<void
   if (!path || !tag) return;
   try {
     const { tags, stats } = await removeTag(path, tag);
-    state.indexFileCount = stats.fileCount;
-    state.indexTagCount = stats.tagCount;
-    state.indexByteLength = stats.byteLength;
+    applyIndexStats(stats);
     itemTagsMap.set(path, tags);
     state.tagsVersion++;
     state.allTags = await listAllTags();
@@ -1763,8 +1881,8 @@ export async function removeTagFromPath(path: string, tag: string): Promise<void
     if ((state.selectedPath || state.activeTabPath) === path) {
       state.selectedItemTags = tags;
     }
-    if (isIndexSearchActive()) {
-      await runGlobalSearch();
+    if (isSearchActive()) {
+      await runUnifiedSearch();
     }
   } catch (err) {
     state.lastError = `Tag error: ${err instanceof Error ? err.message : String(err)}`;
@@ -1775,20 +1893,96 @@ export function cancelBuildSearchIndex(): void {
   indexAbortFlag = true;
 }
 
-export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
+export function toggleIndexShare(path: string): void {
+  const norm = path.endsWith('/') ? path : `${path}/`;
+  const next = state.selectedIndexShares.includes(norm)
+    ? state.selectedIndexShares.filter((p) => p !== norm)
+    : [...state.selectedIndexShares, norm];
+  state.selectedIndexShares = next;
+  saveSelectedIndexShares(next);
+}
+
+export function setAllIndexShares(selectAll: boolean): void {
+  const next = selectAll ? state.availableIndexShares.map((s) => s.path) : [];
+  state.selectedIndexShares = next;
+  saveSelectedIndexShares(next);
+}
+
+export async function discoverIndexableShares(): Promise<void> {
+  const t = getTransport();
+  if (!t || (!state.quad100Ok && state.mode !== 'mock') || state.loadingIndexShares) return;
+  state.loadingIndexShares = true;
+  const found: IndexShareOption[] = [];
+  try {
+    const tailnets = (await t.listDirectory('/')).filter((e) => e.isDirectory);
+    for (const tn of tailnets) {
+      try {
+        const machines = (await t.listDirectory(tn.path)).filter((e) => e.isDirectory);
+        for (const m of machines) {
+          try {
+            const shares = (await t.listDirectory(m.path)).filter((e) => e.isDirectory);
+            for (const s of shares) {
+              found.push({
+                path: s.path.endsWith('/') ? s.path : `${s.path}/`,
+                tailnet: tn.name,
+                machine: m.name,
+                share: s.name,
+                access: s.access ?? 'unknown',
+              });
+            }
+          } catch {
+            // skip unreadable machine
+          }
+        }
+      } catch {
+        // skip unreadable tailnet
+      }
+    }
+    found.sort((a, b) => a.machine.localeCompare(b.machine) || a.share.localeCompare(b.share));
+    state.availableIndexShares = found;
+  } catch (err) {
+    pushLog(`[index] Share discovery failed: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    state.loadingIndexShares = false;
+  }
+}
+
+state.$on('connectionDrawerOpen', (open) => {
+  if (open && (state.quad100Ok || state.mode === 'mock') && state.availableIndexShares.length === 0 && !state.loadingIndexShares) {
+    void discoverIndexableShares();
+  }
+});
+
+export async function buildFullSearchIndex(targetPaths?: string[]): Promise<void> {
   const t = getTransport();
   if (!t || state.indexing) return;
-  const root = normalizePath(startPath).endsWith('/') ? normalizePath(startPath) : `${normalizePath(startPath)}/`;
+  const rawRoots = targetPaths && targetPaths.length > 0 ? targetPaths : state.selectedIndexShares;
+  const roots = rawRoots
+    .map((p) => (normalizePath(p).endsWith('/') ? normalizePath(p) : `${normalizePath(p)}/`))
+    .filter((p) => p.length > 0);
+  if (roots.length === 0) {
+    state.lastError = 'Select at least one Taildrive share to index.';
+    return;
+  }
+
   indexAbortFlag = false;
   state.indexing = true;
   state.lastError = '';
   state.indexFoldersScanned = 0;
-  state.indexFoldersTotal = 1;
-  state.indexCurrentPath = root;
+  state.indexFoldersTotal = roots.length;
+  state.indexCurrentPath = roots[0];
   state.indexPercent = 0;
-  state.indexingProgress = '0% · Starting PROPFIND crawl...';
+  state.indexingProgress = `0% · Scanning ${roots.length} share${roots.length === 1 ? '' : 's'}...`;
 
-  const queue: string[] = [root];
+  // Clear previous file entries while preserving custom tags so unchecked shares are removed cleanly.
+  try {
+    const cleared = await clearSearchIndex(true);
+    applyIndexStats(cleared);
+  } catch {
+    // proceed with fresh upsert
+  }
+
+  const queue: string[] = [...roots];
   const visited = new Set<string>();
   let foldersScanned = 0;
 
@@ -1805,8 +1999,7 @@ export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
           foldersScanned++;
           if (items.length > 0) {
             const stats = await upsertEntries(items, { persist: false });
-            state.indexFileCount = stats.fileCount;
-            state.indexTagCount = stats.tagCount;
+            applyIndexStats(stats, { keepByteLengthIfZero: true });
           }
           for (const item of items) {
             if (item.isDirectory && !visited.has(item.path)) {
@@ -1818,7 +2011,7 @@ export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
           state.indexFoldersScanned = foldersScanned;
           state.indexFoldersTotal = totalKnown;
           state.indexPercent = pct;
-          state.indexingProgress = `${pct}% · ${state.indexFileCount} items (${foldersScanned}/${totalKnown} folders)`;
+          state.indexingProgress = `${pct}% · ${state.indexFileCount} files, ${state.indexFolderCount} folders (${foldersScanned}/${totalKnown} scanned)`;
         } catch (err) {
           pushLog(`[index] Skip ${dir}: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -1827,25 +2020,22 @@ export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
 
     await Promise.all(Array.from({ length: workerCount }, () => crawlOne()));
     const finalStats = await upsertEntries([]);
-    state.indexFileCount = finalStats.fileCount;
-    state.indexTagCount = finalStats.tagCount;
-    state.indexByteLength = finalStats.byteLength;
-    state.indexLastUpdated = finalStats.lastIndexedAt;
+    applyIndexStats(finalStats);
     state.allTags = await listAllTags();
 
     if (indexAbortFlag) {
       state.indexCurrentPath = '';
-      state.lastSuccess = `Indexing stopped (${finalStats.fileCount} items saved locally).`;
+      state.lastSuccess = `Indexing stopped (${finalStats.fileCount} files saved locally).`;
     } else {
       state.indexFoldersScanned = foldersScanned;
       state.indexFoldersTotal = Math.max(1, foldersScanned);
       state.indexPercent = 100;
       state.indexCurrentPath = '';
-      state.lastSuccess = `SQLite FTS5 index ready: ${finalStats.fileCount} items across ${foldersScanned} folders.`;
+      state.lastSuccess = `Search index ready: ${finalStats.fileCount} files and ${finalStats.folderCount} folders across ${foldersScanned} scanned folders.`;
     }
     announce(state.lastSuccess);
-    if (isIndexSearchActive()) {
-      await runGlobalSearch();
+    if (isSearchActive()) {
+      await runUnifiedSearch();
     }
   } catch (err) {
     state.lastError = `Index error: ${err instanceof Error ? err.message : String(err)}`;
@@ -1859,10 +2049,7 @@ export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
 export async function clearLocalSearchIndex(keepTags = true): Promise<void> {
   try {
     const stats = await clearSearchIndex(keepTags);
-    state.indexFileCount = stats.fileCount;
-    state.indexTagCount = stats.tagCount;
-    state.indexByteLength = stats.byteLength;
-    state.indexLastUpdated = stats.lastIndexedAt;
+    applyIndexStats(stats);
     state.indexFoldersScanned = 0;
     state.indexFoldersTotal = 0;
     state.indexCurrentPath = '';
@@ -1875,7 +2062,7 @@ export async function clearLocalSearchIndex(keepTags = true): Promise<void> {
       state.selectedItemTags = [];
       state.tagsVersion++;
     }
-    state.lastSuccess = keepTags ? 'Cleared file index (kept custom tags).' : 'Cleared SQLite search index and tags.';
+    state.lastSuccess = keepTags ? 'Cleared file index (kept custom tags).' : 'Cleared search index and tags.';
   } catch (err) {
     state.lastError = `Clear index error: ${err instanceof Error ? err.message : String(err)}`;
   }

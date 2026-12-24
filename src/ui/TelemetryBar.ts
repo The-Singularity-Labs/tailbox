@@ -28,10 +28,11 @@ export const TelemetryBar = () => html`
     >
       <img class="tac-brand-mark" src="${`${import.meta.env.BASE_URL}icons/tailbox.svg`}" alt="Tailbox" />
       <span>Tailbox</span>
-      ${() =>
-        state.mode === 'mock'
-          ? [html`<wa-badge variant="neutral" class="tac-access-badge">Demo</wa-badge>`.key('demo-badge')]
-          : []}
+      <wa-badge
+        variant="neutral"
+        class="tac-access-badge"
+        style="${() => (state.mode === 'mock' ? 'display:inline-flex;' : 'display:none;')}"
+      >Demo</wa-badge>
     </button>
 
     <button
@@ -48,43 +49,29 @@ export const TelemetryBar = () => html`
 
     <div style="flex:1;"></div>
 
-    ${() => {
-      const active = state.transfers.filter((t) => t.status === 'uploading').length;
-      return active > 0
-        ? [
-            html`
-              <button
-                class="tac-pill tac-pill-btn"
-                @click="${() => {
-                  state.inspectorDrawerOpen = true;
-                }}"
-              >
-                <span class="tac-dot warn"></span>
-                <span>Uploading ${active}</span>
-              </button>
-            `.key('uploading-pill'),
-          ]
-        : [];
-    }}
+    <button
+      class="tac-pill tac-pill-btn"
+      style="${() => (state.transfers.some((t) => t.status === 'uploading') ? 'display:inline-flex;' : 'display:none;')}"
+      @click="${() => {
+        state.inspectorDrawerOpen = true;
+      }}"
+    >
+      <span class="tac-dot warn"></span>
+      <span>${() => `Uploading ${state.transfers.filter((t) => t.status === 'uploading').length}`}</span>
+    </button>
 
-    ${() =>
-      state.indexing
-        ? [
-            html`
-              <button
-                class="tac-pill tac-pill-btn"
-                data-testid="pill-indexing"
-                title="View search indexing progress"
-                @click="${() => {
-                  state.connectionDrawerOpen = true;
-                }}"
-              >
-                <span class="tac-dot warn"></span>
-                <span>${() => `Indexing ${state.indexPercent}% (${state.indexFileCount})`}</span>
-              </button>
-            `.key('indexing-pill'),
-          ]
-        : []}
+    <button
+      class="tac-pill tac-pill-btn"
+      data-testid="pill-indexing"
+      title="View search indexing progress"
+      style="${() => (state.indexing ? 'display:inline-flex;' : 'display:none;')}"
+      @click="${() => {
+        state.connectionDrawerOpen = true;
+      }}"
+    >
+      <span class="tac-dot warn"></span>
+      <span>${() => `Indexing ${state.indexPercent}% (${state.indexFileCount} files)`}</span>
+    </button>
 
     <button
       class="tac-btn tac-btn-xs"

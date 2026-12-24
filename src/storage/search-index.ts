@@ -2,7 +2,11 @@ import type { TaildriveEntry } from '../transport/types.ts';
 
 export interface IndexStats {
   fileCount: number;
+  folderCount: number;
+  totalItems: number;
+  totalContentBytes: number;
   tagCount: number;
+  taggedItemCount: number;
   byteLength: number;
   lastIndexedAt: number;
 }
@@ -263,14 +267,26 @@ async function getDb(): Promise<any> {
 
 function computeStatsSync(db: any, byteLength = 0): IndexStats {
   const fileCount =
-    Number(
-      db.selectValue('SELECT COUNT(*) FROM files') ?? 0,
-    ) || 0;
+    Number(db.selectValue('SELECT COUNT(*) FROM files WHERE is_dir = 0') ?? 0) || 0;
+  const folderCount =
+    Number(db.selectValue('SELECT COUNT(*) FROM files WHERE is_dir = 1') ?? 0) || 0;
+  const totalItems = fileCount + folderCount;
+  const totalContentBytes =
+    Number(db.selectValue('SELECT COALESCE(SUM(size), 0) FROM files WHERE is_dir = 0') ?? 0) || 0;
   const tagCount =
-    Number(
-      db.selectValue('SELECT COUNT(*) FROM tags') ?? 0,
-    ) || 0;
-  return { fileCount, tagCount, byteLength, lastIndexedAt };
+    Number(db.selectValue('SELECT COUNT(*) FROM tags') ?? 0) || 0;
+  const taggedItemCount =
+    Number(db.selectValue('SELECT COUNT(DISTINCT path) FROM tags') ?? 0) || 0;
+  return {
+    fileCount,
+    folderCount,
+    totalItems,
+    totalContentBytes,
+    tagCount,
+    taggedItemCount,
+    byteLength,
+    lastIndexedAt,
+  };
 }
 
 async function persistDb(db: any): Promise<IndexStats> {
@@ -578,12 +594,14 @@ function escapeFtsTerm(term: string): string {
 export interface ParsedSearchQuery {
   tags: string[];
   exts: string[];
+  freeTokens: string[];
   ftsMatch: string;
 }
 
 export function parseSearchQuery(rawQuery: string, activeTag = ''): ParsedSearchQuery {
   const tags: string[] = [];
   const exts: string[] = [];
+  const freeTokens: string[] = [];
   const freeTerms: string[] = [];
 
   if (activeTag) {
@@ -602,6 +620,7 @@ export function parseSearchQuery(rawQuery: string, activeTag = ''): ParsedSearch
       const e = token.slice(4).replace(/^\.+/, '').toLowerCase();
       if (e && !exts.includes(e)) exts.push(e);
     } else {
+      freeTokens.push(token.toLowerCase());
       const escaped = escapeFtsTerm(token);
       if (escaped) freeTerms.push(escaped);
     }
@@ -610,6 +629,7 @@ export function parseSearchQuery(rawQuery: string, activeTag = ''): ParsedSearch
   return {
     tags,
     exts,
+    freeTokens,
     ftsMatch: freeTerms.join(' AND '),
   };
 }

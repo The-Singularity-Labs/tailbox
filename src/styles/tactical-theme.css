@@ -2677,3 +2677,35 @@ html.wa-dark .wo-wire-gate polyline {
   font-size: 10.5px;
   color: var(--tac-text-muted);
 }
+
+.tac-index-share-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--tac-bg-abyss);
+  border: 1px solid var(--tac-border-subtle);
+  border-radius: 2px;
+}
+
+.tac-index-share-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.tac-index-share-item:hover {
+  background: var(--tac-bg-elevated);
+}
+
+.tac-index-share-item input[type='checkbox'] {
+  accent-color: var(--tac-accent-primary);
+  margin: 0;
+  flex-shrink: 0;
+}

@@ -9,6 +9,7 @@ import {
   getCachedTagsForPath,
   getTransport,
   navigateTo,
+  openDeepLink,
   openFileTab,
   removeTagFromPath,
   shareNativeFile,
@@ -186,7 +187,22 @@ export const ViewerWell = () => html`
         style="${() => (!state.activeTabPath ? 'display:flex;' : 'display:none;')}"
       >
         ${() => {
-          const entry = state.entries.find((e) => e.path === state.selectedPath);
+          const inViewEntry = state.entries.find((e) => e.path === state.selectedPath);
+          const hit = !inViewEntry ? state.searchResults.find((h) => h.path === state.selectedPath) : undefined;
+          const entry =
+            inViewEntry ||
+            (hit
+              ? {
+                  path: hit.path,
+                  name: hit.name,
+                  isDirectory: hit.isDir,
+                  size: hit.size,
+                  contentType: hit.mime,
+                  lastModified: hit.lastModified,
+                  etag: '',
+                  depth: 4,
+                }
+              : undefined);
           if (!entry) {
             return [
               html`
@@ -263,7 +279,10 @@ export const ViewerWell = () => html`
                         <button
                           class="tac-btn tac-btn-xs primary"
                           data-testid="btn-side-open"
-                          @click="${() => openFileTab(entry)}"
+                          @click="${() => {
+                            if (inViewEntry) openFileTab(inViewEntry);
+                            else void openDeepLink(entry.path);
+                          }}"
                         >
                           ${svgEl('text', 13)}
                           <span>Open Preview</span>

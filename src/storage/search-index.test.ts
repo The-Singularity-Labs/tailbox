@@ -7,6 +7,7 @@ import {
   exportDbBytes,
   importDbBytes,
   listAllTags,
+  parseSearchQuery,
   removeTag,
   searchIndex,
   upsertEntries,
@@ -51,8 +52,23 @@ describe('SQLite FTS5 search index & custom tags', () => {
   });
 
   it('indexes entries and supports FTS5 prefix search', async () => {
-    const stats = await upsertEntries(SAMPLE_ENTRIES);
+    const folderEntry: TaildriveEntry = {
+      path: '/taildrive.test/nas-01/mediarw/',
+      name: 'mediarw',
+      isDirectory: true,
+      size: 0,
+      lastModified: 'Thu, 24 Dec 2026 03:45:56 GMT',
+      etag: 'd1',
+      contentType: 'httpd/unix-directory',
+      depth: 3,
+    };
+    const stats = await upsertEntries([folderEntry, ...SAMPLE_ENTRIES]);
     expect(stats.fileCount).toBe(3);
+    expect(stats.folderCount).toBe(1);
+    expect(stats.totalItems).toBe(4);
+    expect(stats.totalContentBytes).toBe(229 + 162 + 4096);
+    expect(stats.tagCount).toBe(0);
+    expect(stats.taggedItemCount).toBe(0);
 
     const hits = await searchIndex('brid');
     expect(hits.map((h) => h.name)).toEqual(['bridge.ts']);
@@ -61,24 +77,34 @@ describe('SQLite FTS5 search index & custom tags', () => {
     expect(pdfHits.map((h) => h.name)).toEqual(['tax_2026.pdf']);
   });
 
+  it('parses freeTokens, tags, and exts cleanly', () => {
+    const parsed = parseSearchQuery('notes #family ext:md');
+    expect(parsed.freeTokens).toEqual(['notes']);
+    expect(parsed.tags).toEqual(['family']);
+    expect(parsed.exts).toEqual(['md']);
+  });
+
   it('adds and removes custom tags, preserves tags on re-index, and supports tag: / # / ext: filters', async () => {
     await upsertEntries(SAMPLE_ENTRIES);
 
     const added = await addTag('/taildrive.test/nas-01/docsro/tax_2026.pdf', '#Finance');
     expect(added.tags).toEqual(['finance']);
-    await addTag('/taildrive.test/nas-01/mediarw/notes.md', 'Important Note');
+    await addTag('/taildrive.test/nas-01/docsro/tax_2026.pdf', '2026');
+    const added2 = await addTag('/taildrive.test/nas-01/mediarw/notes.md', 'Important Note');
+    expect(added2.stats.tagCount).toBe(3);
+    expect(added2.stats.taggedItemCount).toBe(2);
 
     // Re-index must preserve existing tags
     await upsertEntries(SAMPLE_ENTRIES);
 
-    expect((await listAllTags()).map((t) => t.tag)).toEqual(['finance', 'important-note']);
+    expect((await listAllTags()).map((t) => t.tag)).toEqual(['2026', 'finance', 'important-note']);
     expect((await searchIndex('tag:finance')).map((h) => h.name)).toEqual(['tax_2026.pdf']);
     expect((await searchIndex('#finance')).map((h) => h.name)).toEqual(['tax_2026.pdf']);
     expect((await searchIndex('', { activeTag: 'important-note' })).map((h) => h.name)).toEqual(['notes.md']);
     expect((await searchIndex('ext:ts')).map((h) => h.name)).toEqual(['bridge.ts']);
 
     const removed = await removeTag('/taildrive.test/nas-01/docsro/tax_2026.pdf', 'finance');
-    expect(removed.tags).toEqual([]);
+    expect(removed.tags).toEqual(['2026']);
     expect(await searchIndex('tag:finance')).toEqual([]);
   });
 

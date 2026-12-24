@@ -47,8 +47,23 @@ export const InspectorDrawer = () => html`
         <div class="tac-micro-label">File Details</div>
         ${() => {
           const entry = state.entries.find((e) => e.path === state.selectedPath);
+          const hit = !entry ? state.searchResults.find((h) => h.path === state.selectedPath) : undefined;
           const tab = state.openTabs.find((t) => t.path === state.activeTabPath);
-          const item = entry || tab?.meta;
+          const item =
+            entry ||
+            (hit
+              ? {
+                  path: hit.path,
+                  name: hit.name,
+                  isDirectory: hit.isDir,
+                  size: hit.size,
+                  contentType: hit.mime,
+                  lastModified: hit.lastModified,
+                  etag: '',
+                  depth: 4,
+                }
+              : undefined) ||
+            tab?.meta;
           if (!item) {
             return [
               html`<div style="font-size:13px;color:var(--tac-text-muted);">Select a file or folder to inspect its metadata.</div>`.key(
@@ -151,7 +166,7 @@ export const InspectorDrawer = () => html`
                       `}
                 </div>
                 <div class="tac-tags-editor" data-testid="inspector-tags">
-                  <div class="tac-micro-label">${svgEl('tag', 11)} Custom Tags (SQLite)</div>
+                  <div class="tac-micro-label">${svgEl('tag', 11)} Tags</div>
                   <div class="tac-tags-list">
                     ${() => {
                       const tags = getCachedTagsForPath(item.path);
@@ -206,23 +221,34 @@ export const InspectorDrawer = () => html`
       </div>
 
       <div class="tac-card">
-        <div class="tac-micro-label">Local SQLite FTS5 Search Index</div>
+        <div class="tac-micro-label">Search Index</div>
         <div class="tac-kv tac-mono">
-          <span>files</span><span>${() => state.indexFileCount}</span>
-          <span>tags</span><span>${() => state.indexTagCount}</span>
-          <span>updated</span><span>${() => (state.indexLastUpdated ? formatLocalDate(new Date(state.indexLastUpdated).toISOString()) : '--')}</span>
+          <span>Files</span><span>${() => state.indexFileCount.toLocaleString()}</span>
+          <span>Folders</span><span>${() => state.indexFolderCount.toLocaleString()}</span>
+          <span>Content size</span><span>${() => (state.indexContentBytes > 0 ? formatBytes(state.indexContentBytes) : '--')}</span>
+          <span>Tags</span><span>${() => (state.indexTagCount > 0 ? `${state.indexTagCount} (${state.indexTaggedItemCount})` : '0')}</span>
+          <span>Index storage</span><span>${() => (state.indexByteLength > 0 ? formatBytes(state.indexByteLength) : '--')}</span>
+          <span>Updated</span><span>${() => (state.indexLastUpdated ? formatLocalDate(new Date(state.indexLastUpdated).toISOString()) : 'Never')}</span>
         </div>
         <div class="tac-row" style="margin-top:6px;">
           <button
             class="tac-btn tac-btn-xs primary"
             disabled="${() => state.indexing || (!state.quad100Ok && state.mode !== 'mock')}"
-            @click="${() => void buildFullSearchIndex('/')}"
+            @click="${() => {
+              if (state.selectedIndexShares.length === 0) {
+                state.inspectorDrawerOpen = false;
+                state.connectionDrawerOpen = true;
+              } else {
+                void buildFullSearchIndex();
+              }
+            }}"
           >
             ${svgEl('database', 13)}
-            <span>${() => (state.indexing ? 'Indexing...' : 'Rebuild Index')}</span>
+            <span>${() => (state.indexing ? 'Indexing...' : state.selectedIndexShares.length === 0 ? 'Choose Shares' : 'Rebuild Index')}</span>
           </button>
           <button
             class="tac-btn tac-btn-xs danger"
+            disabled="${() => state.indexing || state.indexTotalItems === 0}"
             @click="${() => void clearLocalSearchIndex(true)}"
           >
             <span>Clear Index</span>

@@ -5,11 +5,14 @@ import {
   buildFullSearchIndex,
   cancelBuildSearchIndex,
   clearLocalSearchIndex,
+  discoverIndexableShares,
   formatBytes,
   persistIfEnabled,
   requestUploadNotifications,
   retryInnerLogin,
+  setAllIndexShares,
   state,
+  toggleIndexShare,
   triggerPwaInstall,
   wipeAndLogout,
 } from '../state/store.ts';
@@ -156,18 +159,94 @@ export const ConnectionDrawer = () => html`
           style="${() => (state.quad100Ok ? 'display:flex;flex-direction:column;gap:8px;' : 'display:none;')}"
         >
           <div class="tac-row" style="justify-content:space-between;">
-            <span class="tac-micro-label">${svgEl('database', 12)} Local Search Index (SQLite FTS5)</span>
+            <span class="tac-micro-label">${svgEl('database', 12)} Search Index</span>
             <span class="tac-mono" style="font-size:11px;color:var(--tac-text-muted);">
-              ${() => (state.indexing ? 'Indexing...' : state.indexFileCount > 0 ? 'Ready' : 'Not built')}
+              ${() => (state.indexing ? 'Indexing...' : state.indexTotalItems > 0 ? 'Ready' : 'Not built')}
             </span>
           </div>
           <p class="tac-step-desc" style="margin:0;">
-            Optionally crawl your Taildrive folders into a local SQLite FTS5 index for instant cross-folder and tag search. Never starts automatically.
+            Choose which Taildrive shares to index for fast cross-folder and tag search. Indexing never starts automatically.
           </p>
-          <div class="tac-kv tac-mono">
-            <span>Files</span><span>${() => state.indexFileCount}</span>
-            <span>Tags</span><span>${() => state.indexTagCount}</span>
-            <span>Size</span><span>${() => (state.indexByteLength > 0 ? formatBytes(state.indexByteLength) : '--')}</span>
+          <div data-testid="index-share-picker" style="display:flex;flex-direction:column;gap:5px;">
+            <div class="tac-row" style="justify-content:space-between;align-items:center;">
+              <span class="tac-micro-label">Taildrives to index</span>
+              <div class="tac-row" style="gap:4px;">
+                <button
+                  type="button"
+                  class="tac-btn tac-btn-xs"
+                  data-testid="btn-index-select-all"
+                  disabled="${() => state.indexing || state.availableIndexShares.length === 0}"
+                  @click="${() => setAllIndexShares(true)}"
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  class="tac-btn tac-btn-xs"
+                  data-testid="btn-index-select-none"
+                  disabled="${() => state.indexing || state.selectedIndexShares.length === 0}"
+                  @click="${() => setAllIndexShares(false)}"
+                >
+                  None
+                </button>
+                <button
+                  type="button"
+                  class="tac-btn tac-btn-xs"
+                  data-testid="btn-index-refresh-shares"
+                  title="Refresh Taildrive shares"
+                  disabled="${() => state.indexing || state.loadingIndexShares}"
+                  @click="${() => void discoverIndexableShares()}"
+                >
+                  ${svgEl('refresh', 11)}
+                </button>
+              </div>
+            </div>
+            <div class="tac-index-share-list" data-testid="index-share-list">
+              ${() => {
+                if (state.loadingIndexShares) {
+                  return [
+                    html`<div class="tac-mono" style="font-size:11px;color:var(--tac-text-muted);padding:4px;">Discovering Taildrive shares...</div>`.key(
+                      '__discovering__',
+                    ),
+                  ];
+                }
+                if (state.availableIndexShares.length === 0) {
+                  return [
+                    html`<div class="tac-mono" style="font-size:11px;color:var(--tac-text-muted);padding:4px;">No Taildrive shares found yet.</div>`.key(
+                      '__no_shares__',
+                    ),
+                  ];
+                }
+                return state.availableIndexShares.map((s) =>
+                  html`
+                    <label class="tac-index-share-item">
+                      <input
+                        type="checkbox"
+                        data-testid="${`index-share-${s.share}`}"
+                        checked="${() => state.selectedIndexShares.includes(s.path)}"
+                        disabled="${() => state.indexing}"
+                        @change="${() => toggleIndexShare(s.path)}"
+                      />
+                      <span class="tac-mono tac-truncate" style="flex:1;" title="${s.path}">${s.machine} / ${s.share}</span>
+                      ${s.access === 'ro'
+                        ? html`<wa-badge variant="warning" class="tac-access-badge">RO</wa-badge>`
+                        : s.access === 'rw'
+                          ? html`<wa-badge variant="success" class="tac-access-badge">RW</wa-badge>`
+                          : ''}
+                    </label>
+                  `.key(s.path),
+                );
+              }}
+            </div>
+          </div>
+          <div class="tac-kv tac-mono" data-testid="index-stats">
+            <span>Shares</span><span>${() => `${state.selectedIndexShares.length} / ${state.availableIndexShares.length} selected`}</span>
+            <span>Files</span><span>${() => state.indexFileCount.toLocaleString()}</span>
+            <span>Folders</span><span>${() => state.indexFolderCount.toLocaleString()}</span>
+            <span>Content size</span><span>${() => (state.indexContentBytes > 0 ? formatBytes(state.indexContentBytes) : '--')}</span>
+            <span>Tags</span><span>${() => (state.indexTagCount > 0 ? `${state.indexTagCount} (${state.indexTaggedItemCount} ${state.indexTaggedItemCount === 1 ? 'item' : 'items'})` : '0')}</span>
+            <span>Index storage</span><span>${() => (state.indexByteLength > 0 ? formatBytes(state.indexByteLength) : '--')}</span>
+            <span>Last updated</span><span>${() => (state.indexLastUpdated ? new Date(state.indexLastUpdated).toLocaleString() : 'Never')}</span>
           </div>
           <div
             data-testid="index-progress-box"
@@ -177,7 +256,7 @@ export const ConnectionDrawer = () => html`
               <div class="tac-progress-fill" style="${() => `width:${state.indexPercent}%;`}"></div>
             </div>
             <div class="tac-mono" style="font-size:11px;color:var(--tac-text-secondary);">
-              ${() => `${state.indexPercent}% · ${state.indexFoldersScanned}/${state.indexFoldersTotal} folders · ${state.indexFileCount} items`}
+              ${() => `${state.indexPercent}% · ${state.indexFoldersScanned}/${state.indexFoldersTotal} folders · ${state.indexFileCount} files`}
             </div>
             <div
               class="tac-mono tac-truncate"
@@ -190,23 +269,26 @@ export const ConnectionDrawer = () => html`
             <button
               class="${() => `tac-btn tac-btn-xs ${state.indexing ? 'danger' : 'primary'}`}"
               data-testid="btn-build-index"
+              disabled="${() => !state.indexing && state.selectedIndexShares.length === 0}"
               @click="${() => {
                 if (state.indexing) cancelBuildSearchIndex();
-                else void buildFullSearchIndex('/');
+                else void buildFullSearchIndex();
               }}"
             >
               ${svgEl('database', 12)}
               <span>${() =>
                 state.indexing
                   ? 'Stop Indexing'
-                  : state.indexFileCount > 0
-                    ? 'Rebuild Index'
-                    : 'Build Search Index'}</span>
+                  : state.selectedIndexShares.length === 0
+                    ? 'Build Search Index'
+                    : state.indexTotalItems > 0
+                      ? `Rebuild Index (${state.selectedIndexShares.length})`
+                      : `Build Index (${state.selectedIndexShares.length})`}</span>
             </button>
             <button
               class="tac-btn tac-btn-xs"
               data-testid="btn-clear-index"
-              disabled="${() => state.indexing || state.indexFileCount === 0}"
+              disabled="${() => state.indexing || state.indexTotalItems === 0}"
               @click="${() => void clearLocalSearchIndex(true)}"
             >
               <span>Clear Index</span>

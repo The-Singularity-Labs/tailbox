@@ -10,7 +10,7 @@ import {
   getTransport,
   hasEntryThumbFailed,
   isEntryThumbLoading,
-  isIndexSearchActive,
+  isSearchActive,
   loadAllFolderThumbnails,
   loadSingleThumbnail,
   navigateTo,
@@ -18,15 +18,16 @@ import {
   openDeepLink,
   openFileTab,
   renameEntry,
-  runGlobalSearch,
+  runUnifiedSearch,
   setActiveTagFilter,
   setViewMode,
   shareNativeFile,
   state,
   uncachedThumbEntries,
+  unifiedSearchResults,
   uploadFiles,
+  type UnifiedSearchResult,
 } from '../state/store.ts';
-import type { SearchHit } from '../storage/search-index.ts';
 import {
   getEntryExt,
   isPreviewableThumbEntry,
@@ -60,31 +61,33 @@ function toggleSort(field: 'name' | 'size' | 'lastModified'): void {
 
 function handleTableKeydown(e: Event): void {
   const ke = e as KeyboardEvent;
-  const rows = filteredEntries();
-  if (rows.length === 0 && ke.key !== 'Backspace') return;
+  const searching = isSearchActive();
+  const searchRows = searching ? unifiedSearchResults() : [];
+  const fileRows = searching ? [] : filteredEntries();
+  const count = searching ? searchRows.length : fileRows.length;
+  if (count === 0 && ke.key !== 'Backspace') return;
+
+  const selectAt = (idx: number): void => {
+    state.focusedIndex = idx;
+    state.selectedPath = searching ? searchRows[idx].path : fileRows[idx].path;
+  };
 
   switch (ke.key) {
     case 'ArrowRight': {
       if (state.viewMode !== 'grid') return;
       ke.preventDefault();
-      const next = Math.min(rows.length - 1, state.focusedIndex + 1);
-      state.focusedIndex = next;
-      state.selectedPath = rows[next].path;
+      selectAt(Math.min(count - 1, state.focusedIndex + 1));
       break;
     }
     case 'ArrowLeft': {
       if (state.viewMode !== 'grid') return;
       ke.preventDefault();
-      const next = Math.max(0, state.focusedIndex - 1);
-      state.focusedIndex = next;
-      state.selectedPath = rows[next].path;
+      selectAt(Math.max(0, state.focusedIndex - 1));
       break;
     }
     case 'ArrowDown': {
       ke.preventDefault();
-      const next = Math.min(rows.length - 1, state.focusedIndex + 1);
-      state.focusedIndex = next;
-      state.selectedPath = rows[next].path;
+      selectAt(Math.min(count - 1, state.focusedIndex + 1));
       break;
     }
     case 'ArrowUp': {
@@ -93,26 +96,33 @@ function handleTableKeydown(e: Event): void {
         void navigateUp();
         return;
       }
-      const next = Math.max(0, state.focusedIndex - 1);
-      state.focusedIndex = next;
-      state.selectedPath = rows[next].path;
+      selectAt(Math.max(0, state.focusedIndex - 1));
       break;
     }
     case 'Home': {
       ke.preventDefault();
-      state.focusedIndex = 0;
-      state.selectedPath = rows[0].path;
+      selectAt(0);
       break;
     }
     case 'End': {
       ke.preventDefault();
-      state.focusedIndex = rows.length - 1;
-      state.selectedPath = rows[rows.length - 1].path;
+      selectAt(count - 1);
       break;
     }
     case 'Enter': {
       ke.preventDefault();
-      const item = rows[state.focusedIndex];
+      if (searching) {
+        const res = searchRows[state.focusedIndex];
+        if (!res) return;
+        if (res.inCurrentFolder && res.entry) {
+          if (res.entry.isDirectory) void navigateTo(res.entry.path);
+          else openFileTab(res.entry);
+        } else {
+          void openDeepLink(res.path);
+        }
+        return;
+      }
+      const item = fileRows[state.focusedIndex];
       if (!item) return;
       if (item.isDirectory) void navigateTo(item.path);
       else openFileTab(item);
@@ -120,7 +130,17 @@ function handleTableKeydown(e: Event): void {
     }
     case ' ': {
       ke.preventDefault();
-      const item = rows[state.focusedIndex];
+      if (searching) {
+        const res = searchRows[state.focusedIndex];
+        if (!res) return;
+        if (res.inCurrentFolder && res.entry) {
+          if (!res.entry.isDirectory) openFileTab(res.entry);
+        } else if (!res.isDirectory) {
+          void openDeepLink(res.path);
+        }
+        return;
+      }
+      const item = fileRows[state.focusedIndex];
       if (item && !item.isDirectory) openFileTab(item);
       break;
     }
@@ -141,11 +161,34 @@ function handleTableKeydown(e: Event): void {
   }
 }
 
+function syncRowSelectionClasses(): void {
+  if (typeof document === 'undefined') return;
+  const nodes = document.querySelectorAll<HTMLElement>(
+    '[data-testid="file-table-wrap"] .tac-file-row, [data-testid="file-table-wrap"] .tac-grid-card',
+  );
+  for (const el of nodes) {
+    el.classList.toggle('selected', el.dataset.path === state.selectedPath);
+    el.classList.toggle('focused', Number(el.dataset.rowIdx) === state.focusedIndex);
+  }
+}
+
+function syncTagChipClasses(): void {
+  if (typeof document === 'undefined') return;
+  const nodes = document.querySelectorAll<HTMLElement>('[data-testid="tag-filter-bar"] [data-tag]');
+  for (const el of nodes) {
+    el.classList.toggle('active', el.dataset.tag === state.activeTagFilter);
+  }
+}
+
+state.$on('selectedPath', syncRowSelectionClasses);
+state.$on('focusedIndex', syncRowSelectionClasses);
+state.$on('activeTagFilter', syncTagChipClasses);
+
 function renderEntryRow(entry: TaildriveEntry, idx: number): ArrowTemplate {
-  return html`
-    <tr
-      class="${() => `tac-file-row ${state.selectedPath === entry.path ? 'selected' : ''} ${state.focusedIndex === idx ? 'focused' : ''}`}"
+  return html`<tr
+      class="${`tac-file-row ${state.selectedPath === entry.path ? 'selected' : ''} ${state.focusedIndex === idx ? 'focused' : ''}`}"
       data-path="${entry.path}"
+      data-row-idx="${String(idx)}"
       data-testid="${`row-${entry.name}`}"
       @click="${() => {
         state.focusedIndex = idx;
@@ -243,8 +286,7 @@ function renderEntryRow(entry: TaildriveEntry, idx: number): ArrowTemplate {
               </button>`}
         </div>
       </td>
-    </tr>
-  `.key(entry.path);
+    </tr>`.key(entry.path);
 }
 
 function renderGridCard(entry: TaildriveEntry, idx: number): ArrowTemplate {
@@ -252,10 +294,10 @@ function renderGridCard(entry: TaildriveEntry, idx: number): ArrowTemplate {
   const isPreviewable = isPreviewableThumbEntry(entry);
   const isVideo = !entry.isDirectory && (WEB_VIDEO_EXTS.has(ext) || LEGACY_VIDEO_EXTS.has(ext));
 
-  return html`
-    <div
-      class="${() => `tac-grid-card ${state.selectedPath === entry.path ? 'selected' : ''} ${state.focusedIndex === idx ? 'focused' : ''}`}"
+  return html`<div
+      class="${`tac-grid-card ${state.selectedPath === entry.path ? 'selected' : ''} ${state.focusedIndex === idx ? 'focused' : ''}`}"
       data-path="${entry.path}"
+      data-row-idx="${String(idx)}"
       data-testid="${`card-${entry.name}`}"
       @click="${() => {
         state.focusedIndex = idx;
@@ -332,8 +374,7 @@ function renderGridCard(entry: TaildriveEntry, idx: number): ArrowTemplate {
           </span>
         </div>
       </div>
-    </div>
-  `.key(entry.path);
+    </div>`.key(entry.path);
 }
 
 export const FileTable = () => html`
@@ -505,20 +546,6 @@ export const FileTable = () => html`
         </button>
       </div>
 
-      <button
-        class="${() => `tac-btn tac-btn-xs ${state.globalSearchMode ? 'primary' : ''}`}"
-        data-testid="btn-toggle-global-search"
-        title="Search full SQLite FTS5 index across all folders (supports tag: and ext:)"
-        aria-pressed="${() => String(state.globalSearchMode)}"
-        @click="${() => {
-          state.globalSearchMode = !state.globalSearchMode;
-          void runGlobalSearch();
-        }}"
-      >
-        ${svgEl('search', 12)}
-        <span class="tac-hide-narrow">FTS</span>
-      </button>
-
       <div class="tac-filter-wrap">
         ${svgEl('search', 12, 'tac-filter-icon')}
         <input
@@ -526,12 +553,12 @@ export const FileTable = () => html`
           data-testid="input-filter"
           class="tac-input tac-filter-input"
           type="search"
-          placeholder="${() => (state.globalSearchMode ? 'FTS search (tag:, ext:)...' : 'Search files...')}"
+          placeholder="Search files, #tag, ext:..."
           value="${() => state.filterQuery}"
           @input="${(e: Event) => {
             state.filterQuery = (e.target as HTMLInputElement).value;
-            state.focusedIndex = 0;
-            void runGlobalSearch();
+            if (state.focusedIndex !== 0) state.focusedIndex = 0;
+            void runUnifiedSearch();
           }}"
         />
       </div>
@@ -544,37 +571,28 @@ export const FileTable = () => html`
     >
       ${() =>
         state.allTags.map((t) =>
-          html`
-            <button
+          html`<button
               type="button"
-              class="${() => `tac-tag-chip ${state.activeTagFilter === t.tag ? 'active' : ''}`}"
+              class="${`tac-tag-chip ${state.activeTagFilter === t.tag ? 'active' : ''}`}"
+              data-tag="${t.tag}"
               data-testid="${`tag-chip-${t.tag}`}"
               @click="${() => setActiveTagFilter(t.tag)}"
             >
               #${t.tag} <span class="tac-tag-count">${t.count}</span>
-            </button>
-          `.key(t.tag),
+            </button>`.key(t.tag),
         )}
-      ${() =>
-        state.activeTagFilter
-          ? [
-              html`
-                <button
-                  type="button"
-                  class="tac-tag-chip clear"
-                  data-testid="btn-clear-tag-filter"
-                  @click="${() => setActiveTagFilter('')}"
-                >
-                  Clear ×
-                </button>
-              `.key('__clear__'),
-            ]
-          : []}
+      <button
+        type="button"
+        class="tac-tag-chip clear"
+        data-testid="btn-clear-tag-filter"
+        style="${() => (state.activeTagFilter ? 'display:inline-flex;' : 'display:none;')}"
+        @click="${() => setActiveTagFilter('')}"
+      >Clear ×</button>
     </div>
 
     ${() =>
       state.indexing
-        ? html`<div class="tac-banner warn" data-testid="banner-indexing">${() => state.indexingProgress || 'Indexing Taildrive via PROPFIND...'}</div>`
+        ? html`<div class="tac-banner warn" data-testid="banner-indexing">${() => state.indexingProgress || 'Scanning shares for search index...'}</div>`
         : ''}
 
     ${() =>
@@ -621,73 +639,146 @@ export const FileTable = () => html`
                 html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(3)}</td></tr>`.key('__loading_4__'),
               ];
             }
-            if (isIndexSearchActive()) {
-              const hits = state.searchResults;
-              if (hits.length === 0) {
+            if (isSearchActive()) {
+              const results = unifiedSearchResults();
+              if (results.length === 0) {
                 return [
-                  html`
-                    <tr>
-                      <td colspan="4" class="tac-empty-table">
-                        No SQLite FTS matches found.
-                      </td>
-                    </tr>
-                  `.key('__fts_empty__'),
+                  html`<tr><td colspan="4" class="tac-empty-table">No matching files found.</td></tr>`.key('__search_empty__'),
                 ];
               }
-              return hits.map((hit: SearchHit, idx: number) =>
-                html`
-                  <tr
-                    class="${() => `tac-file-row ${state.selectedPath === hit.path ? 'selected' : ''}`}"
-                    data-path="${hit.path}"
-                    data-testid="${`fts-row-${hit.name}`}"
+              return results.map((res: UnifiedSearchResult, idx: number) => {
+                const inViewEntry = res.inCurrentFolder ? res.entry : undefined;
+                const openResult = () => {
+                  if (inViewEntry) {
+                    if (inViewEntry.isDirectory) void navigateTo(inViewEntry.path);
+                    else openFileTab(inViewEntry);
+                  } else {
+                    void openDeepLink(res.path);
+                  }
+                };
+                return html`<tr
+                    class="${`tac-file-row ${state.selectedPath === res.path ? 'selected' : ''} ${state.focusedIndex === idx ? 'focused' : ''}`}"
+                    data-path="${res.path}"
+                    data-row-idx="${String(idx)}"
+                    data-testid="${res.inCurrentFolder ? `row-${res.name}` : `search-row-${res.name}`}"
                     @click="${() => {
                       state.focusedIndex = idx;
-                      state.selectedPath = hit.path;
+                      state.selectedPath = res.path;
                       if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
-                        void openDeepLink(hit.path);
+                        openResult();
                       } else {
                         state.activeTabPath = '';
                       }
                     }}"
-                    @dblclick="${() => void openDeepLink(hit.path)}"
+                    @dblclick="${openResult}"
                   >
                     <td class="tac-cell-name">
-                      ${svgEl(iconForEntry(hit.name, hit.isDir, 4), 16, hit.isDir ? 'tac-dir-icon' : 'tac-file-icon')}
+                      ${svgEl(
+                        iconForEntry(res.name, res.isDirectory, inViewEntry?.depth ?? 4),
+                        16,
+                        res.isDirectory ? 'tac-dir-icon' : 'tac-file-icon',
+                      )}
                       <div class="tac-fts-name-col">
-                        <span class="tac-truncate">${hit.name}</span>
+                        <span class="tac-truncate">${res.name}</span>
                         <span class="tac-fts-sub tac-mono tac-truncate">
-                          ${hit.parent}${hit.tags.length ? ` · ${hit.tags.map((tg) => `#${tg}`).join(' ')}` : ''}
+                          ${res.inCurrentFolder ? 'In this folder' : res.parent}${res.tags.length ? ` · ${res.tags.map((tg) => `#${tg}`).join(' ')}` : ''}
                         </span>
                       </div>
                     </td>
-                    <td class="tac-mono tac-cell-size">${hit.isDir ? '--' : formatBytes(hit.size)}</td>
-                    <td class="tac-mono tac-cell-date">${hit.lastModified ? hit.lastModified.replace(/ GMT$/, '') : '--'}</td>
+                    <td class="tac-mono tac-cell-size">${res.isDirectory ? '--' : formatBytes(res.size)}</td>
+                    <td class="tac-mono tac-cell-date">${res.lastModified ? res.lastModified.replace(/ GMT$/, '') : '--'}</td>
                     <td class="tac-cell-actions">
-                      <button
-                        class="tac-icon-btn"
-                        title="Open"
-                        @click="${(e: Event) => {
-                          e.stopPropagation();
-                          void openDeepLink(hit.path);
-                        }}"
-                      >
-                        ${svgEl('chevronRight', 13)}
-                      </button>
+                      ${inViewEntry
+                        ? html`
+                            <div style="display:inline-flex;align-items:center;gap:2px;">
+                              ${!inViewEntry.isDirectory
+                                ? html`<button
+                                    class="tac-icon-btn"
+                                    title="File details"
+                                    data-testid="${`btn-info-${inViewEntry.name}`}"
+                                    @click="${(e: Event) => {
+                                      e.stopPropagation();
+                                      state.focusedIndex = idx;
+                                      state.selectedPath = inViewEntry.path;
+                                      state.inspectorDrawerOpen = true;
+                                    }}"
+                                  >
+                                    ${svgEl('info', 12)}
+                                  </button>`
+                                : ''}
+                              <button
+                                class="${inViewEntry.isDirectory ? 'tac-icon-btn' : 'tac-icon-btn tac-hide-narrow'}"
+                                title="Copy share link"
+                                data-testid="${`btn-copy-link-${inViewEntry.name}`}"
+                                @click="${(e: Event) => {
+                                  e.stopPropagation();
+                                  void copyShareLink(inViewEntry.path);
+                                }}"
+                              >
+                                ${svgEl('copy', 12)}
+                              </button>
+                              ${!inViewEntry.isDirectory
+                                ? html`<button
+                                    class="tac-icon-btn"
+                                    title="Share file via OS"
+                                    data-testid="${`btn-share-${inViewEntry.name}`}"
+                                    @click="${(e: Event) => {
+                                      e.stopPropagation();
+                                      void shareNativeFile({
+                                        path: inViewEntry.path,
+                                        name: inViewEntry.name,
+                                        size: inViewEntry.size,
+                                        mimeType: inViewEntry.contentType,
+                                      });
+                                    }}"
+                                  >
+                                    ${svgEl('share', 12)}
+                                  </button>`
+                                : ''}
+                              ${inViewEntry.isDirectory
+                                ? html`<button
+                                    class="tac-icon-btn"
+                                    title="Open"
+                                    @click="${(e: Event) => {
+                                      e.stopPropagation();
+                                      void navigateTo(inViewEntry.path);
+                                    }}"
+                                  >
+                                    ${svgEl('chevronRight', 13)}
+                                  </button>`
+                                : html`<button
+                                    class="tac-icon-btn"
+                                    title="Download"
+                                    @click="${(e: Event) => {
+                                      e.stopPropagation();
+                                      const tr = getTransport();
+                                      if (tr) window.open(tr.getStreamUrl(inViewEntry.path, { download: true }), '_blank');
+                                    }}"
+                                  >
+                                    ${svgEl('download', 13)}
+                                  </button>`}
+                            </div>
+                          `
+                        : html`
+                            <button
+                              class="tac-icon-btn"
+                              title="Open"
+                              @click="${(e: Event) => {
+                                e.stopPropagation();
+                                void openDeepLink(res.path);
+                              }}"
+                            >
+                              ${svgEl('chevronRight', 13)}
+                            </button>
+                          `}
                     </td>
-                  </tr>
-                `.key(`fts:${hit.path}`),
-              );
+                  </tr>`.key(`search:${res.path}`);
+              });
             }
-            const rows = filteredEntries();
+          const rows = filteredEntries();
             if (rows.length === 0) {
               return [
-                html`
-                  <tr>
-                    <td colspan="4" class="tac-empty-table">
-                      ${() => (state.quad100Ok ? 'This folder is empty.' : 'Sign in to browse your shared folders.')}
-                    </td>
-                  </tr>
-                `.key('__empty__'),
+                html`<tr><td colspan="4" class="tac-empty-table">${() => (state.quad100Ok ? 'This folder is empty.' : 'Sign in to browse your shared folders.')}</td></tr>`.key('__empty__'),
               ];
             }
             return rows.map((entry, idx) => renderEntryRow(entry, idx));
@@ -710,14 +801,54 @@ export const FileTable = () => html`
               html`<div class="tac-grid-card">${wipeoutScanCardTemplate(3)}</div>`.key('__gload_4__'),
             ];
           }
+          if (isSearchActive()) {
+            const results = unifiedSearchResults();
+            if (results.length === 0) {
+              return [
+                html`<div class="tac-empty-table" style="grid-column:1 / -1;">No matching files found.</div>`.key('__grid_search_empty__'),
+              ];
+            }
+            return results.map((res: UnifiedSearchResult, idx: number) => {
+              if (res.inCurrentFolder && res.entry) {
+                return renderGridCard(res.entry, idx);
+              }
+              return html`<div
+                  class="${`tac-grid-card ${state.selectedPath === res.path ? 'selected' : ''} ${state.focusedIndex === idx ? 'focused' : ''}`}"
+                  data-path="${res.path}"
+                  data-row-idx="${String(idx)}"
+                  data-testid="${`search-card-${res.name}`}"
+                  @click="${() => {
+                    state.focusedIndex = idx;
+                    state.selectedPath = res.path;
+                    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
+                      void openDeepLink(res.path);
+                    } else {
+                      state.activeTabPath = '';
+                    }
+                  }}"
+                  @dblclick="${() => void openDeepLink(res.path)}"
+                >
+                  <div class="tac-thumb-stage">
+                    ${svgEl(
+                      iconForEntry(res.name, res.isDirectory, 4),
+                      30,
+                      res.isDirectory ? 'tac-dir-icon tac-thumb-fallback' : 'tac-file-icon tac-thumb-fallback',
+                    )}
+                  </div>
+                  <div class="tac-grid-meta">
+                    <div class="tac-grid-name" title="${res.name}">${res.name}</div>
+                    <div class="tac-fts-sub tac-mono tac-truncate" title="${res.parent}">${res.parent}</div>
+                    <div class="tac-grid-sub tac-mono">
+                      <span>${res.isDirectory ? 'Folder' : formatBytes(res.size)}</span>
+                    </div>
+                  </div>
+                </div>`.key(`search-card:${res.path}`);
+            });
+          }
           const rows = filteredEntries();
           if (rows.length === 0) {
             return [
-              html`
-                <div class="tac-empty-table" style="grid-column:1 / -1;">
-                  ${() => (state.quad100Ok ? 'This folder is empty.' : 'Sign in to browse your shared folders.')}
-                </div>
-              `.key('__grid_empty__'),
+              html`<div class="tac-empty-table" style="grid-column:1 / -1;">${() => (state.quad100Ok ? 'This folder is empty.' : 'Sign in to browse your shared folders.')}</div>`.key('__grid_empty__'),
             ];
           }
           return rows.map((entry, idx) => renderGridCard(entry, idx));

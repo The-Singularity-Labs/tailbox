@@ -289,8 +289,10 @@ test('Home button, browser Back history, ?open= deep link, and native Share File
   await expect(page.getByTestId('entry-table')).toContainText('notes.md');
 });
 
-test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero phantom scroll, and SQLite FTS5 index/tags', async ({ page }) => {
+test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero phantom scroll, and unified search index/tags', async ({ page }) => {
+  const errors: string[] = [];
   const externalRequests: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
   page.on('request', (req) => {
     const u = req.url();
     if (/^https?:\/\//i.test(u) && !u.startsWith('http://127.0.0.1:4173')) {
@@ -320,45 +322,81 @@ test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero pha
   expect(metrics.wrapScrollW).toBeLessThanOrEqual(metrics.wrapClientW);
   expect(metrics.wrapScrollH).toBeLessThanOrEqual(metrics.wrapClientH);
 
-  // 2. Verify indexing does NOT auto-start; build SQLite FTS5 index from Account settings & verify progress tracking
+  // 2. Verify indexing does NOT auto-start, shares are strictly opt-in, no SQLite/FTS jargon, and no mode toggle
+  await expect(page.getByTestId('btn-toggle-global-search')).toHaveCount(0);
   await page.getByTestId('btn-open-connect').click();
   await expect(page.getByTestId('account-search-index')).toBeVisible();
   await expect(page.getByTestId('account-search-index')).toContainText('Not built');
-  await expect(page.getByTestId('btn-build-index')).toContainText('Build Search Index');
+  await expect(page.getByTestId('account-search-index')).not.toContainText(/sqlite|fts/i);
+  await expect(page.getByTestId('btn-build-index')).toBeDisabled();
+  await expect(page.getByTestId('index-share-mediarw')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('index-share-docsro')).toBeVisible();
 
+  // Opt in ONLY mediarw first
+  await page.getByTestId('index-share-mediarw').check();
+  await expect(page.getByTestId('btn-build-index')).toBeEnabled();
+  await expect(page.getByTestId('btn-build-index')).toContainText('Build Index (1)');
   await page.getByTestId('btn-build-index').click();
   await expect(page.getByTestId('index-progress-box')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('index-progress-box')).toContainText('100%', { timeout: 15_000 });
   await expect(page.getByTestId('account-search-index')).toContainText('Ready');
-  await expect(page.getByTestId('btn-build-index')).toContainText('Rebuild Index');
+  const statsText = await page.getByTestId('index-stats').textContent();
+  expect(statsText).toContain('Shares');
+  expect(statsText).toContain('1 / 2 selected');
+  expect(statsText).toContain('Files');
+  expect(statsText).toContain('Folders');
+  expect(statsText).toContain('Content size');
+  expect(statsText).toContain('Index storage');
+  expect(statsText).not.toMatch(/Content size--/);
+  expect(statsText).not.toMatch(/Index storage--/);
   await page.getByTestId('btn-open-files').click();
-  await expect(page.getByTestId('banner-ok')).toContainText('SQLite FTS5 index ready', { timeout: 15_000 });
+  await expect(page.getByTestId('banner-ok')).toContainText('Search index ready', { timeout: 15_000 });
 
-  // 3. Navigate to notes.md, verify separate viewer Share File & Copy Link buttons, add custom tag in SQLite
+  // Unified search: navigate to unindexed docsro and verify both in-view (unindexed) & indexed mediarw hits appear together
+  await page.goto('/?mock=1#/taildrive.test/nas-01/docsro/');
+  await expect(page.getByTestId('row-policy.json')).toBeVisible();
+  await page.getByTestId('input-filter').fill('policy');
+  await expect(page.getByTestId('row-policy.json')).toBeVisible();
+  await expect(page.getByTestId('search-row-policy.json')).toHaveCount(0);
+  await page.getByTestId('input-filter').fill('notes');
+  await expect(page.getByTestId('search-row-notes.md')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('input-filter').fill('me');
+  await expect(page.getByTestId('row-telemetry.csv')).toBeVisible();
+  await expect(page.getByTestId('search-row-notes.md')).toBeVisible({ timeout: 10_000 });
+
+  // Now opt in docsro as well and rebuild
+  await page.getByTestId('btn-open-connect').click();
+  await page.getByTestId('index-share-docsro').check();
+  await expect(page.getByTestId('btn-build-index')).toContainText('Rebuild Index (2)');
+  await page.getByTestId('btn-build-index').click();
+  await expect(page.getByTestId('btn-build-index')).toContainText('Rebuild Index (2)', { timeout: 15_000 });
+  await expect(page.getByTestId('index-progress-box')).toContainText('100%', { timeout: 15_000 });
+  await expect(page.getByTestId('index-stats')).toContainText('2 / 2 selected');
+  await page.getByTestId('btn-open-files').click();
+  await page.getByTestId('input-filter').fill('');
+
+  // 3. Navigate to notes.md, verify separate viewer Share File & Copy Link buttons, add custom tag
   await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/notes.md');
   await expect(page.getByTestId('btn-viewer-share-file')).toBeVisible();
   await expect(page.getByTestId('btn-copy-file-link')).toBeVisible();
 
   await page.getByTestId('btn-open-inspector').click();
   await expect(page.getByTestId('drawer-inspector')).toHaveClass(/open/);
+  await expect(page.getByTestId('drawer-inspector')).not.toContainText(/sqlite|fts/i);
   await page.getByTestId('input-add-tag').fill('family');
   await page.getByTestId('btn-add-tag').click();
   await expect(page.getByTestId('inspector-tag-family')).toBeVisible({ timeout: 10_000 });
   await page.keyboard.press('Escape');
 
-  // Switch to Files pane on mobile and filter by tag chip & FTS search across folders
+  // Switch to Files pane on mobile and filter by tag chip & unified search across folders without any toggle
   await page.getByTestId('mobile-tab-files').click();
   await expect(page.getByTestId('tag-filter-bar')).toBeVisible();
   await page.getByTestId('tag-chip-family').click();
-  await expect(page.getByTestId('fts-row-notes.md')).toBeVisible();
+  await expect(page.getByTestId('row-notes.md')).toBeVisible();
   await page.getByTestId('btn-clear-tag-filter').click();
 
-  const ftsBtn = page.getByTestId('btn-toggle-global-search');
-  if ((await ftsBtn.getAttribute('aria-pressed')) !== 'true') {
-    await ftsBtn.click();
-  }
   await page.getByTestId('input-filter').fill('policy');
-  await expect(page.getByTestId('fts-row-policy.json')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('search-row-policy.json')).toBeVisible({ timeout: 10_000 });
 
   // 4. Open EPUB, test Full Screen + Exit Full Screen, and tap-right page navigation
   await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/story.epub');
@@ -386,5 +424,6 @@ test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero pha
   await page.getByTestId('epub-exit-fullscreen').click();
   await expect(page.locator('.tac-epub-fullscreen')).toHaveCount(0);
 
+  expect(errors).toEqual([]);
   expect(externalRequests).toEqual([]);
 });
