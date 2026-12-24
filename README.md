@@ -77,6 +77,7 @@ Every dependency in Tailbox was chosen to keep the app **100% static, zero-backe
   - **Legacy Video (lazy `@ffmpeg/ffmpeg` Wasm):** `.wmv`, `.flv`, `.avi`, `.mkv`, `.mpeg`, `.mpg`, `.3gp`, `.m2ts`, `.mts`, and `video/mp2t` `.ts` (remux-first, fast H.264/AAC fallback, cached by Service Worker)
   - **eBooks (lazy `epubjs`):** `.epub` reader with chapters, font size controls, responsive paginated book spreads, and automatic last-page persistence
   - **Microsoft Office (lazy):** `.docx` (`docx-preview`), `.xlsx`/`.xls`/`.ods` (`xlsx` multi-sheet table viewer), `.pptx` (`pptx-preview`)
+  - **HTML (Sandboxed):** `.html`, `.htm`, `.xhtml` rendered in an isolated `srcdoc` iframe with scripts disabled by default, opt-in opaque-origin **Enable Scripts** mode (for self-contained HTML apps/reports), and a **View Source** toggle
   - **Markdown, Code, JSON/CSV & Hex:** `marked` + `DOMPurify`, `highlight.js`, collapsible JSON/CSV views, binary hex dump
 - **Diagnostics & Recovery:** **Details** drawer showing rich file metadata, live tunnel telemetry, diagnostic logs, and a **Reboot Tailscale Tunnel** button that cleanly restarts the guest VM and `tailscaled` without signing you out.
 

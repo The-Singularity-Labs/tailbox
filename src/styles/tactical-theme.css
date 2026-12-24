@@ -807,12 +807,23 @@ wa-split-panel::part(divider):hover {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 0 14px;
+  padding: 0 12px;
+  max-width: 220px;
+  min-width: 0;
+  flex-shrink: 0;
   border-right: 1px solid var(--tac-border-subtle);
   color: var(--tac-text-secondary);
   cursor: pointer;
   white-space: nowrap;
   font-size: 13px;
+}
+
+.tac-tab-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tac-tab:hover {
@@ -836,6 +847,7 @@ wa-split-panel::part(divider):hover {
   padding: 3px;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .tac-tab-close:hover {
@@ -1617,9 +1629,35 @@ wa-split-panel::part(divider):hover {
   }
 
   .tac-toolbar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .tac-tabstrip {
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+  }
+
+  .tac-tabs-scroll {
+    width: 100%;
+    height: 40px;
+    min-height: 40px;
+  }
+
+  .tac-tab {
+    max-width: 200px;
+  }
+
+  .tac-tab-actions {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border-left: 0;
+    border-top: 1px solid var(--tac-border-subtle);
   }
 
   .tac-tree-row,
@@ -1630,7 +1668,8 @@ wa-split-panel::part(divider):hover {
   }
 
   .tac-filter-wrap {
-    min-width: 130px;
+    flex: 1 1 140px;
+    min-width: 120px;
   }
 }
 

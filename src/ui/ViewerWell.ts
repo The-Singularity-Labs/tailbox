@@ -65,7 +65,7 @@ export const ViewerWell = () => html`
                   state.activeTabPath = tab.path;
                 }}"
               >
-                <span class="tac-mono">${tab.name}</span>
+                <span class="tac-mono tac-tab-name" title="${tab.name}">${tab.name}</span>
                 <button
                   class="tac-tab-close"
                   aria-label="Close tab"

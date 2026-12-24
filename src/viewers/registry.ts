@@ -5,6 +5,7 @@ import { EpubViewerPlugin } from './EpubViewer.ts';
 import { DocxViewerPlugin, PptxViewerPlugin, SpreadsheetViewerPlugin } from './OfficeViewer.ts';
 import { ImageViewerPlugin } from './ImageViewer.ts';
 import { PdfViewerPlugin } from './PdfViewer.ts';
+import { HtmlViewerPlugin } from './HtmlViewer.ts';
 import { MarkdownViewerPlugin } from './MarkdownViewer.ts';
 import { DataViewerPlugin } from './DataViewer.ts';
 import { CodeViewerPlugin } from './CodeViewer.ts';
@@ -19,6 +20,7 @@ export const VIEWER_PLUGINS: readonly FileViewerPlugin[] = [
   PptxViewerPlugin,
   ImageViewerPlugin,
   PdfViewerPlugin,
+  HtmlViewerPlugin,
   MarkdownViewerPlugin,
   DataViewerPlugin,
   CodeViewerPlugin,

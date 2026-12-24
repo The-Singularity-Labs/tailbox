@@ -19,5 +19,7 @@ describe('viewer plugin registry routing', () => {
     expect(resolveViewerPlugin(meta('budget.xlsx')).id).toBe('spreadsheet');
     expect(resolveViewerPlugin(meta('sheet.ods')).id).toBe('spreadsheet');
     expect(resolveViewerPlugin(meta('deck.pptx')).id).toBe('pptx');
+    expect(resolveViewerPlugin(meta('report.html')).id).toBe('html');
+    expect(resolveViewerPlugin(meta('page.htm', 'text/html')).id).toBe('html');
   });
 });

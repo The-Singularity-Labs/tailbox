@@ -168,6 +168,21 @@ function renderEntryRow(entry: TaildriveEntry, idx: number): ArrowTemplate {
       <td class="tac-mono tac-cell-date">${entry.lastModified ? entry.lastModified.replace(/ GMT$/, '') : '--'}</td>
       <td class="tac-cell-actions">
         <div style="display:inline-flex;align-items:center;gap:2px;">
+          ${!entry.isDirectory
+            ? html`<button
+                class="tac-icon-btn"
+                title="File details"
+                data-testid="${`btn-info-${entry.name}`}"
+                @click="${(e: Event) => {
+                  e.stopPropagation();
+                  state.focusedIndex = idx;
+                  state.selectedPath = entry.path;
+                  state.inspectorDrawerOpen = true;
+                }}"
+              >
+                ${svgEl('info', 12)}
+              </button>`
+            : ''}
           <button
             class="tac-icon-btn"
             title="Copy share link"
