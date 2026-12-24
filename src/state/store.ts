@@ -909,7 +909,8 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
   state.innerAuthUrl = '';
   lastOpenedAuthUrl = '';
 
-  if (!worker) {
+  let activeWorker = worker;
+  if (!activeWorker) {
     const w = new Worker(new URL('../worker/unkernel.worker.ts', import.meta.url), { type: 'module' });
     w.addEventListener('message', handleWorkerMessage);
     w.addEventListener('error', (err) => {
@@ -938,6 +939,7 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
       pushLog(state.lastError);
     });
     worker = w;
+    activeWorker = w;
     liveTransport = new UnkernelVsockTransport(w, state.sessionToken);
   }
 
@@ -959,7 +961,9 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
     // default
   }
 
-  worker.postMessage({
+  if (!worker || worker !== activeWorker) return;
+
+  activeWorker.postMessage({
     type: 'BOOT',
     config: {
       rootfsUrl,

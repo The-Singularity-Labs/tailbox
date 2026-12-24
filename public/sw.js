@@ -3,7 +3,7 @@
 const BASE_PATH = new URL('./', self.location.href).pathname;
 const STREAM_PREFIX = `${BASE_PATH}__taildrive`;
 const PWA_CACHE = 'tailbox-pwa-v1';
-const ASSETS_CACHE = 'tailbox-assets-v2';
+const ASSETS_CACHE = 'tailbox-assets-v3';
 const PWA_ASSETS = [
   `${BASE_PATH}manifest.webmanifest`,
   `${BASE_PATH}icons/tailbox.svg`,
@@ -239,12 +239,14 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.open(ASSETS_CACHE).then(async (cache) => {
         const hit = await cache.match(req);
-        if (hit) return hit;
+        if (hit) return addIsolationHeaders(hit);
         const res = await fetch(req);
         if (res.ok && res.status === 200) {
-          void cache.put(req, res.clone());
+          const isolated = addIsolationHeaders(res);
+          void cache.put(req, isolated.clone());
+          return isolated;
         }
-        return res;
+        return addIsolationHeaders(res);
       }),
     );
     return;
