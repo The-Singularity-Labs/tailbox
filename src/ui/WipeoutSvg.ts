@@ -19,6 +19,29 @@ function currentBackdropClass(): string {
 
 const BACKDROP_SVG_STRINGS = [
   `<svg class="wo-track-svg" viewBox="0 0 1600 900" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">` +
+    `<g class="wo-cad-rings">` +
+    `<g class="wo-cad-spin-slow">` +
+    `<circle class="wo-cad-circle" cx="800" cy="450" r="410"></circle>` +
+    `<circle class="wo-cad-circle-dash" cx="800" cy="450" r="365"></circle>` +
+    `<circle class="wo-cad-circle-fine" cx="800" cy="450" r="315"></circle>` +
+    `<line class="wo-cad-spoke" x1="800" y1="20" x2="800" y2="120"></line>` +
+    `<line class="wo-cad-spoke" x1="800" y1="780" x2="800" y2="880"></line>` +
+    `<line class="wo-cad-spoke" x1="370" y1="450" x2="470" y2="450"></line>` +
+    `<line class="wo-cad-spoke" x1="1130" y1="450" x2="1230" y2="450"></line>` +
+    `<line class="wo-cad-spoke" x1="505" y1="155" x2="565" y2="215"></line>` +
+    `<line class="wo-cad-spoke" x1="1095" y1="155" x2="1035" y2="215"></line>` +
+    `<line class="wo-cad-spoke" x1="505" y1="745" x2="565" y2="685"></line>` +
+    `<line class="wo-cad-spoke" x1="1095" y1="745" x2="1035" y2="685"></line>` +
+    `</g>` +
+    `<g class="wo-cad-spin-rev">` +
+    `<circle class="wo-cad-circle-accent" cx="800" cy="450" r="248"></circle>` +
+    `<polygon class="wo-cad-poly" points="800,190 1025,320 1025,580 800,710 575,580 575,320"></polygon>` +
+    `<polygon class="wo-cad-poly-fine" points="800,245 978,348 978,552 800,655 622,552 622,348"></polygon>` +
+    `<rect class="wo-cad-tick" x="795" y="182" width="10" height="14"></rect>` +
+    `<rect class="wo-cad-tick" x="795" y="704" width="10" height="14"></rect>` +
+    `</g>` +
+    `</g>` +
+    `<g class="wo-industrial-truss">` +
     `<g class="wo-wire-subtle">` +
     `<line x1="-100" y1="780" x2="1700" y2="140"></line>` +
     `<line x1="-60" y1="860" x2="1720" y2="210"></line>` +
@@ -57,14 +80,22 @@ const BACKDROP_SVG_STRINGS = [
     `<g class="wo-wire-gate">` +
     `<polyline class="wo-draw-fast" points="1290,210 1335,162 1402,170 1432,232 1392,280 1330,272 1290,210"></polyline>` +
     `</g>` +
+    `</g>` +
+    `<g class="wo-geo-morph">` +
     `<g class="wo-wire-accent">` +
     `<polyline class="wo-draw-fast" points="315,610 375,585 360,645"></polyline>` +
     `<polyline class="wo-draw-fast" points="365,588 425,563 410,623"></polyline>` +
     `<polyline class="wo-draw-fast" points="725,432 768,414 756,458"></polyline>` +
-    `<circle cx="945" cy="245" r="4"></circle>` +
-    `<circle cx="470" cy="350" r="5"></circle>` +
-    `<line x1="1490" y1="60" x2="1560" y2="60"></line>` +
-    `<line x1="1525" y1="25" x2="1525" y2="95"></line>` +
+    `<polygon class="wo-draw-fast" points="1220,560 1340,560 1370,590 1370,710 1250,710 1220,680"></polygon>` +
+    `<polygon class="wo-draw-fast" points="1248,588 1342,588 1342,682 1248,682"></polygon>` +
+    `<line x1="1205" y1="635" x2="1385" y2="635"></line>` +
+    `<line x1="1295" y1="545" x2="1295" y2="725"></line>` +
+    `<polygon class="wo-draw-fast" points="140,120 260,120 290,150 290,210 170,210 140,180"></polygon>` +
+    `<circle cx="945" cy="245" r="5"></circle>` +
+    `<circle cx="470" cy="350" r="6"></circle>` +
+    `<line x1="1470" y1="60" x2="1560" y2="60"></line>` +
+    `<line x1="1515" y1="15" x2="1515" y2="105"></line>` +
+    `</g>` +
     `</g>` +
     `</svg>`,
 ];
@@ -72,6 +103,7 @@ const BACKDROP_SVG_STRINGS = [
 export const WipeoutBackdrop = () => html`
   <div class="${() => currentBackdropClass()}" aria-hidden="true">
     ${html(BACKDROP_SVG_STRINGS)}
+    <div class="wo-transition-wipe"></div>
   </div>
 `;
 
@@ -112,3 +144,62 @@ export function createWipeoutLoader(label = 'LOADING', sub = ''): HTMLElement {
   wrap.innerHTML = wipeoutLoaderMarkup(label, sub);
   return wrap;
 }
+
+const scanRowCache = new Map<number, string[]>();
+
+export function wipeoutScanRowTemplate(variant: number): ArrowTemplate {
+  let strings = scanRowCache.get(variant);
+  if (!strings) {
+    const delay = (variant * 0.14).toFixed(2);
+    const barW = 110 + (variant % 3) * 45;
+    strings = [
+      `<div class="wo-scan-row" aria-hidden="true">` +
+        `<svg class="wo-scan-svg" viewBox="0 0 600 20" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">` +
+        `<line class="wo-scan-rail" x1="0" y1="10" x2="600" y2="10"></line>` +
+        `<rect class="wo-scan-block-accent" x="-140" y="6" width="${barW}" height="8" style="animation-delay:${delay}s"></rect>` +
+        `<rect class="wo-scan-block-cyan" x="-260" y="8" width="68" height="4" style="animation-delay:${(variant * 0.18 + 0.35).toFixed(2)}s"></rect>` +
+        `<rect class="wo-scan-block-ghost" x="-90" y="9" width="28" height="2" style="animation-delay:${(variant * 0.11 + 0.65).toFixed(2)}s"></rect>` +
+        `</svg>` +
+        `</div>`,
+    ];
+    scanRowCache.set(variant, strings);
+  }
+  return html(strings);
+}
+
+const scanCardCache = new Map<number, string[]>();
+
+export function wipeoutScanCardTemplate(variant: number): ArrowTemplate {
+  let strings = scanCardCache.get(variant);
+  if (!strings) {
+    const delay = (variant * 0.16).toFixed(2);
+    strings = [
+      `<div class="wo-scan-card" aria-hidden="true">` +
+        `<svg class="wo-scan-card-svg" viewBox="0 0 200 120" fill="none" xmlns="http://www.w3.org/2000/svg">` +
+        `<polyline class="wo-scan-corner" points="10,26 10,10 26,10"></polyline>` +
+        `<polyline class="wo-scan-corner" points="174,10 190,10 190,26"></polyline>` +
+        `<polyline class="wo-scan-corner" points="10,94 10,110 26,110"></polyline>` +
+        `<polyline class="wo-scan-corner" points="174,110 190,110 190,94"></polyline>` +
+        `<line class="wo-scan-rail" x1="16" y1="42" x2="184" y2="42"></line>` +
+        `<line class="wo-scan-rail" x1="16" y1="62" x2="184" y2="62"></line>` +
+        `<line class="wo-scan-rail" x1="16" y1="82" x2="140" y2="82"></line>` +
+        `<rect class="wo-scan-card-beam" x="-80" y="38" width="64" height="8" style="animation-delay:${delay}s"></rect>` +
+        `<rect class="wo-scan-card-beam-cyan" x="-60" y="59" width="48" height="6" style="animation-delay:${(variant * 0.16 + 0.25).toFixed(2)}s"></rect>` +
+        `</svg>` +
+        `</div>`,
+    ];
+    scanCardCache.set(variant, strings);
+  }
+  return html(strings);
+}
+
+const SCAN_STRIP_STRINGS = [
+  `<div class="wo-scan-strip" aria-hidden="true">` +
+    `<svg class="wo-scan-strip-svg" viewBox="0 0 800 4" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">` +
+    `<rect class="wo-scan-strip-red" x="-220" y="0" width="220" height="4"></rect>` +
+    `<rect class="wo-scan-strip-cyan" x="-140" y="0" width="120" height="4"></rect>` +
+    `</svg>` +
+    `</div>`,
+];
+
+export const wipeoutScanStripTemplate = (): ArrowTemplate => html(SCAN_STRIP_STRINGS);

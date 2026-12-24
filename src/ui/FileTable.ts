@@ -30,6 +30,7 @@ import {
 import { pathDepth } from '../transport/webdav.ts';
 import type { TaildriveEntry } from '../transport/types.ts';
 import { iconForEntry, svgEl } from './icons.ts';
+import { wipeoutScanCardTemplate, wipeoutScanRowTemplate, wipeoutScanStripTemplate } from './WipeoutSvg.ts';
 
 function breadcrumbSegments(): Array<{ label: string; path: string }> {
   const segs = state.currentPath.split('/').filter(Boolean);
@@ -345,6 +346,10 @@ export const FileTable = () => html`
       </wa-breadcrumb>
     </div>
 
+    <div style="${() => (state.loadingDir ? 'display:block;' : 'display:none;')}">
+      ${wipeoutScanStripTemplate()}
+    </div>
+
     <div class="tac-toolbar">
       <button
         class="tac-btn tac-btn-xs"
@@ -531,9 +536,10 @@ export const FileTable = () => html`
           ${() => {
             if (state.loadingDir) {
               return [
-                html`<tr><td colspan="4"><wa-skeleton effect="pulse" style="height:16px;"></wa-skeleton></td></tr>`.key('__loading_1__'),
-                html`<tr><td colspan="4"><wa-skeleton effect="pulse" style="height:16px;"></wa-skeleton></td></tr>`.key('__loading_2__'),
-                html`<tr><td colspan="4"><wa-skeleton effect="pulse" style="height:16px;"></wa-skeleton></td></tr>`.key('__loading_3__'),
+                html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(0)}</td></tr>`.key('__loading_1__'),
+                html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(1)}</td></tr>`.key('__loading_2__'),
+                html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(2)}</td></tr>`.key('__loading_3__'),
+                html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(3)}</td></tr>`.key('__loading_4__'),
               ];
             }
             const rows = filteredEntries();
@@ -562,10 +568,10 @@ export const FileTable = () => html`
           if (state.viewMode !== 'grid') return [];
           if (state.loadingDir) {
             return [
-              html`<div class="tac-grid-card"><wa-skeleton effect="pulse" style="height:120px;"></wa-skeleton></div>`.key('__gload_1__'),
-              html`<div class="tac-grid-card"><wa-skeleton effect="pulse" style="height:120px;"></wa-skeleton></div>`.key('__gload_2__'),
-              html`<div class="tac-grid-card"><wa-skeleton effect="pulse" style="height:120px;"></wa-skeleton></div>`.key('__gload_3__'),
-              html`<div class="tac-grid-card"><wa-skeleton effect="pulse" style="height:120px;"></wa-skeleton></div>`.key('__gload_4__'),
+              html`<div class="tac-grid-card">${wipeoutScanCardTemplate(0)}</div>`.key('__gload_1__'),
+              html`<div class="tac-grid-card">${wipeoutScanCardTemplate(1)}</div>`.key('__gload_2__'),
+              html`<div class="tac-grid-card">${wipeoutScanCardTemplate(2)}</div>`.key('__gload_3__'),
+              html`<div class="tac-grid-card">${wipeoutScanCardTemplate(3)}</div>`.key('__gload_4__'),
             ];
           }
           const rows = filteredEntries();
