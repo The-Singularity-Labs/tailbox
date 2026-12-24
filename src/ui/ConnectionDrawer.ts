@@ -2,6 +2,10 @@ import { html } from '@arrow-js/core';
 import {
   applyExitNode,
   bootDoubleHop,
+  buildFullSearchIndex,
+  cancelBuildSearchIndex,
+  clearLocalSearchIndex,
+  formatBytes,
   persistIfEnabled,
   requestUploadNotifications,
   retryInnerLogin,
@@ -142,6 +146,70 @@ export const ConnectionDrawer = () => html`
               @click="${() => void wipeAndLogout()}"
             >
               Sign out
+            </button>
+          </div>
+        </div>
+
+        <div
+          class="tac-card"
+          data-testid="account-search-index"
+          style="${() => (state.quad100Ok ? 'display:flex;flex-direction:column;gap:8px;' : 'display:none;')}"
+        >
+          <div class="tac-row" style="justify-content:space-between;">
+            <span class="tac-micro-label">${svgEl('database', 12)} Local Search Index (SQLite FTS5)</span>
+            <span class="tac-mono" style="font-size:11px;color:var(--tac-text-muted);">
+              ${() => (state.indexing ? 'Indexing...' : state.indexFileCount > 0 ? 'Ready' : 'Not built')}
+            </span>
+          </div>
+          <p class="tac-step-desc" style="margin:0;">
+            Optionally crawl your Taildrive folders into a local SQLite FTS5 index for instant cross-folder and tag search. Never starts automatically.
+          </p>
+          <div class="tac-kv tac-mono">
+            <span>Files</span><span>${() => state.indexFileCount}</span>
+            <span>Tags</span><span>${() => state.indexTagCount}</span>
+            <span>Size</span><span>${() => (state.indexByteLength > 0 ? formatBytes(state.indexByteLength) : '--')}</span>
+          </div>
+          <div
+            data-testid="index-progress-box"
+            style="${() => (state.indexing || state.indexPercent === 100 ? 'display:flex;flex-direction:column;gap:4px;' : 'display:none;')}"
+          >
+            <div class="tac-progress-track">
+              <div class="tac-progress-fill" style="${() => `width:${state.indexPercent}%;`}"></div>
+            </div>
+            <div class="tac-mono" style="font-size:11px;color:var(--tac-text-secondary);">
+              ${() => `${state.indexPercent}% · ${state.indexFoldersScanned}/${state.indexFoldersTotal} folders · ${state.indexFileCount} items`}
+            </div>
+            <div
+              class="tac-mono tac-truncate"
+              style="${() => (state.indexCurrentPath ? 'display:block;font-size:10.5px;color:var(--tac-text-muted);' : 'display:none;')}"
+            >
+              ${() => state.indexCurrentPath}
+            </div>
+          </div>
+          <div class="tac-row" style="gap:6px;margin-top:2px;">
+            <button
+              class="${() => `tac-btn tac-btn-xs ${state.indexing ? 'danger' : 'primary'}`}"
+              data-testid="btn-build-index"
+              @click="${() => {
+                if (state.indexing) cancelBuildSearchIndex();
+                else void buildFullSearchIndex('/');
+              }}"
+            >
+              ${svgEl('database', 12)}
+              <span>${() =>
+                state.indexing
+                  ? 'Stop Indexing'
+                  : state.indexFileCount > 0
+                    ? 'Rebuild Index'
+                    : 'Build Search Index'}</span>
+            </button>
+            <button
+              class="tac-btn tac-btn-xs"
+              data-testid="btn-clear-index"
+              disabled="${() => state.indexing || state.indexFileCount === 0}"
+              @click="${() => void clearLocalSearchIndex(true)}"
+            >
+              <span>Clear Index</span>
             </button>
           </div>
         </div>

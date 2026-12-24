@@ -67,6 +67,25 @@ export const TelemetryBar = () => html`
         : [];
     }}
 
+    ${() =>
+      state.indexing
+        ? [
+            html`
+              <button
+                class="tac-pill tac-pill-btn"
+                data-testid="pill-indexing"
+                title="View search indexing progress"
+                @click="${() => {
+                  state.connectionDrawerOpen = true;
+                }}"
+              >
+                <span class="tac-dot warn"></span>
+                <span>${() => `Indexing ${state.indexPercent}% (${state.indexFileCount})`}</span>
+              </button>
+            `.key('indexing-pill'),
+          ]
+        : []}
+
     <button
       class="tac-btn tac-btn-xs"
       data-testid="btn-toggle-theme"

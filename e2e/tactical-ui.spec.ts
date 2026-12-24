@@ -320,10 +320,19 @@ test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero pha
   expect(metrics.wrapScrollW).toBeLessThanOrEqual(metrics.wrapClientW);
   expect(metrics.wrapScrollH).toBeLessThanOrEqual(metrics.wrapClientH);
 
-  // 2. Build SQLite FTS5 index via PROPFIND crawler
+  // 2. Verify indexing does NOT auto-start; build SQLite FTS5 index from Account settings & verify progress tracking
+  await page.getByTestId('btn-open-connect').click();
+  await expect(page.getByTestId('account-search-index')).toBeVisible();
+  await expect(page.getByTestId('account-search-index')).toContainText('Not built');
+  await expect(page.getByTestId('btn-build-index')).toContainText('Build Search Index');
+
   await page.getByTestId('btn-build-index').click();
+  await expect(page.getByTestId('index-progress-box')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('index-progress-box')).toContainText('100%', { timeout: 15_000 });
+  await expect(page.getByTestId('account-search-index')).toContainText('Ready');
+  await expect(page.getByTestId('btn-build-index')).toContainText('Rebuild Index');
+  await page.getByTestId('btn-open-files').click();
   await expect(page.getByTestId('banner-ok')).toContainText('SQLite FTS5 index ready', { timeout: 15_000 });
-  await expect(page.getByTestId('btn-build-index')).toContainText(/Index \(\d+\)/);
 
   // 3. Navigate to notes.md, verify separate viewer Share File & Copy Link buttons, add custom tag in SQLite
   await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/notes.md');

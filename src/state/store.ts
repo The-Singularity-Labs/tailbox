@@ -178,6 +178,11 @@ export type AppState = {
   indexFileCount: number;
   indexTagCount: number;
   indexLastUpdated: number;
+  indexByteLength: number;
+  indexFoldersScanned: number;
+  indexFoldersTotal: number;
+  indexCurrentPath: string;
+  indexPercent: number;
   indexing: boolean;
   indexingProgress: string;
   globalSearchMode: boolean;
@@ -364,6 +369,11 @@ export const state = reactive<AppState>({
   indexFileCount: 0,
   indexTagCount: 0,
   indexLastUpdated: 0,
+  indexByteLength: 0,
+  indexFoldersScanned: 0,
+  indexFoldersTotal: 0,
+  indexCurrentPath: '',
+  indexPercent: 0,
   indexing: false,
   indexingProgress: '',
   globalSearchMode: false,
@@ -1210,7 +1220,18 @@ export async function wipeAndLogout(): Promise<void> {
 }
 
 export async function restoreSavedSession(): Promise<void> {
-  void refreshIndexState();
+  // Only load persisted SQLite Wasm if an index or custom tags already exist.
+  try {
+    const rawMeta = typeof localStorage !== 'undefined' ? localStorage.getItem('tailbox_sqlite_meta_v1') : null;
+    if (rawMeta) {
+      const meta = JSON.parse(rawMeta) as { fileCount?: number; tagCount?: number };
+      if ((meta.fileCount ?? 0) > 0 || (meta.tagCount ?? 0) > 0) {
+        void refreshIndexState();
+      }
+    }
+  } catch {
+    // ignore corrupt meta
+  }
   if (state.mode === 'mock') {
     await refreshTreeRoot();
     const deepLink = parseHashPath();
@@ -1338,13 +1359,6 @@ export async function navigateTo(target: string, opts?: { skipHash?: boolean }):
     if (!opts?.skipHash) {
       syncHashToPath(dir);
     }
-    void upsertEntries(list)
-      .then((stats) => {
-        state.indexFileCount = stats.fileCount;
-        state.indexTagCount = stats.tagCount;
-        state.indexLastUpdated = stats.lastIndexedAt;
-      })
-      .catch(() => undefined);
     if (state.viewMode === 'grid') {
       void warmCachedThumbs(list);
     }
@@ -1401,7 +1415,9 @@ export async function renameEntry(srcPath: string, newNameOrPath: string): Promi
     state.lastSuccess = `Moved to ${dst}`;
     state.activeDialog = 'none';
     state.selectedPath = dst;
-    void removeIndexedPath(srcPath).catch(() => undefined);
+    if (state.indexFileCount > 0 || state.indexTagCount > 0) {
+      void removeIndexedPath(srcPath).catch(() => undefined);
+    }
     await navigateTo(state.currentPath);
   } catch (err) {
     state.lastError = err instanceof Error ? err.message : String(err);
@@ -1419,16 +1435,19 @@ export async function deleteEntry(targetPath: string): Promise<void> {
     state.activeDialog = 'none';
     if (state.selectedPath === targetPath) state.selectedPath = '';
     closeTab(targetPath);
-    void removeIndexedPath(targetPath)
-      .then((stats) => {
-        state.indexFileCount = stats.fileCount;
-        state.indexTagCount = stats.tagCount;
-        return listAllTags();
-      })
-      .then((tags) => {
-        state.allTags = tags;
-      })
-      .catch(() => undefined);
+    if (state.indexFileCount > 0 || state.indexTagCount > 0) {
+      void removeIndexedPath(targetPath)
+        .then((stats) => {
+          state.indexFileCount = stats.fileCount;
+          state.indexTagCount = stats.tagCount;
+          state.indexByteLength = stats.byteLength;
+          return listAllTags();
+        })
+        .then((tags) => {
+          state.allTags = tags;
+        })
+        .catch(() => undefined);
+    }
     await navigateTo(state.currentPath);
   } catch (err) {
     state.lastError = err instanceof Error ? err.message : String(err);
@@ -1643,6 +1662,7 @@ async function refreshIndexState(): Promise<void> {
     const stats = await initSearchIndex();
     state.indexFileCount = stats.fileCount;
     state.indexTagCount = stats.tagCount;
+    state.indexByteLength = stats.byteLength;
     state.indexLastUpdated = stats.lastIndexedAt;
     state.allTags = await listAllTags();
     const entries = await getAllTagEntries();
@@ -1710,6 +1730,7 @@ export async function addTagToPath(
     const { tags, stats } = await addTag(path, clean, entryMeta);
     state.indexFileCount = stats.fileCount;
     state.indexTagCount = stats.tagCount;
+    state.indexByteLength = stats.byteLength;
     itemTagsMap.set(path, tags);
     state.tagsVersion++;
     state.allTags = await listAllTags();
@@ -1732,6 +1753,7 @@ export async function removeTagFromPath(path: string, tag: string): Promise<void
     const { tags, stats } = await removeTag(path, tag);
     state.indexFileCount = stats.fileCount;
     state.indexTagCount = stats.tagCount;
+    state.indexByteLength = stats.byteLength;
     itemTagsMap.set(path, tags);
     state.tagsVersion++;
     state.allTags = await listAllTags();
@@ -1756,15 +1778,19 @@ export function cancelBuildSearchIndex(): void {
 export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
   const t = getTransport();
   if (!t || state.indexing) return;
+  const root = normalizePath(startPath).endsWith('/') ? normalizePath(startPath) : `${normalizePath(startPath)}/`;
   indexAbortFlag = false;
   state.indexing = true;
   state.lastError = '';
-  state.indexingProgress = 'Starting PROPFIND crawl...';
+  state.indexFoldersScanned = 0;
+  state.indexFoldersTotal = 1;
+  state.indexCurrentPath = root;
+  state.indexPercent = 0;
+  state.indexingProgress = '0% · Starting PROPFIND crawl...';
 
-  const queue: string[] = [normalizePath(startPath).endsWith('/') ? normalizePath(startPath) : `${normalizePath(startPath)}/`];
+  const queue: string[] = [root];
   const visited = new Set<string>();
   let foldersScanned = 0;
-  let totalItems = 0;
 
   try {
     const workerCount = 2;
@@ -1773,10 +1799,10 @@ export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
         const dir = queue.shift();
         if (!dir || visited.has(dir)) continue;
         visited.add(dir);
+        state.indexCurrentPath = dir;
         try {
           const items = await t.listDirectory(dir);
           foldersScanned++;
-          totalItems += items.length;
           if (items.length > 0) {
             const stats = await upsertEntries(items, { persist: false });
             state.indexFileCount = stats.fileCount;
@@ -1787,7 +1813,12 @@ export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
               queue.push(item.path);
             }
           }
-          state.indexingProgress = `Indexed ${state.indexFileCount} items across ${foldersScanned} folders...`;
+          const totalKnown = Math.max(1, visited.size + queue.length);
+          const pct = Math.min(99, Math.round((foldersScanned / totalKnown) * 100));
+          state.indexFoldersScanned = foldersScanned;
+          state.indexFoldersTotal = totalKnown;
+          state.indexPercent = pct;
+          state.indexingProgress = `${pct}% · ${state.indexFileCount} items (${foldersScanned}/${totalKnown} folders)`;
         } catch (err) {
           pushLog(`[index] Skip ${dir}: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -1798,12 +1829,18 @@ export async function buildFullSearchIndex(startPath = '/'): Promise<void> {
     const finalStats = await upsertEntries([]);
     state.indexFileCount = finalStats.fileCount;
     state.indexTagCount = finalStats.tagCount;
+    state.indexByteLength = finalStats.byteLength;
     state.indexLastUpdated = finalStats.lastIndexedAt;
     state.allTags = await listAllTags();
 
     if (indexAbortFlag) {
+      state.indexCurrentPath = '';
       state.lastSuccess = `Indexing stopped (${finalStats.fileCount} items saved locally).`;
     } else {
+      state.indexFoldersScanned = foldersScanned;
+      state.indexFoldersTotal = Math.max(1, foldersScanned);
+      state.indexPercent = 100;
+      state.indexCurrentPath = '';
       state.lastSuccess = `SQLite FTS5 index ready: ${finalStats.fileCount} items across ${foldersScanned} folders.`;
     }
     announce(state.lastSuccess);
@@ -1824,7 +1861,12 @@ export async function clearLocalSearchIndex(keepTags = true): Promise<void> {
     const stats = await clearSearchIndex(keepTags);
     state.indexFileCount = stats.fileCount;
     state.indexTagCount = stats.tagCount;
+    state.indexByteLength = stats.byteLength;
     state.indexLastUpdated = stats.lastIndexedAt;
+    state.indexFoldersScanned = 0;
+    state.indexFoldersTotal = 0;
+    state.indexCurrentPath = '';
+    state.indexPercent = 0;
     state.allTags = await listAllTags();
     state.searchResults = [];
     if (!keepTags) {

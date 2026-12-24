@@ -1,7 +1,5 @@
 import { html, type ArrowTemplate } from '@arrow-js/core';
 import {
-  buildFullSearchIndex,
-  cancelBuildSearchIndex,
   cancelLoadAllThumbnails,
   copyShareLink,
   createFolder,
@@ -460,25 +458,6 @@ export const FileTable = () => html`
         @click="${() => void navigateTo(state.currentPath)}"
       >
         ${svgEl('refresh', 13)}
-      </button>
-
-      <button
-        class="${() => `tac-btn tac-btn-xs ${state.indexing ? 'danger' : ''}`}"
-        data-testid="btn-build-index"
-        title="Crawl all Taildrive folders via PROPFIND into a local SQLite FTS5 index"
-        disabled="${() => !state.quad100Ok && state.mode !== 'mock'}"
-        @click="${() => {
-          if (state.indexing) cancelBuildSearchIndex();
-          else void buildFullSearchIndex('/');
-        }}"
-      >
-        ${svgEl('database', 13)}
-        <span>${() =>
-          state.indexing
-            ? 'Stop'
-            : state.indexFileCount > 0
-              ? `Index (${state.indexFileCount})`
-              : 'Index'}</span>
       </button>
 
       <div style="flex:1;"></div>
