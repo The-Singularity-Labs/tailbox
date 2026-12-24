@@ -910,14 +910,35 @@ export async function bootDoubleHop(_opts?: { fromUserGesture?: boolean }): Prom
   lastOpenedAuthUrl = '';
 
   if (!worker) {
-    worker = new Worker(new URL('../worker/unkernel.worker.ts', import.meta.url), { type: 'module' });
-    worker.addEventListener('message', handleWorkerMessage);
-    worker.addEventListener('error', (err) => {
-      state.lastError = `Worker error: ${err.message}`;
+    const w = new Worker(new URL('../worker/unkernel.worker.ts', import.meta.url), { type: 'module' });
+    w.addEventListener('message', handleWorkerMessage);
+    w.addEventListener('error', (err) => {
+      const ev = err as ErrorEvent;
+      const detail =
+        ev.message ||
+        (ev.error instanceof Error ? ev.error.message : '') ||
+        (ev.filename ? `${ev.filename}:${ev.lineno}` : '') ||
+        'Failed to load background worker. If Tailbox was just updated, please reload the page.';
+      state.lastError = `Worker error: ${detail}`;
+      state.booting = false;
+      pushLog(state.lastError);
+      if (worker === w) {
+        try {
+          w.terminate();
+        } catch {
+          // ignore
+        }
+        worker = null;
+        liveTransport = null;
+      }
+    });
+    w.addEventListener('messageerror', () => {
+      state.lastError = 'Worker message deserialization error.';
       state.booting = false;
       pushLog(state.lastError);
     });
-    liveTransport = new UnkernelVsockTransport(worker, state.sessionToken);
+    worker = w;
+    liveTransport = new UnkernelVsockTransport(w, state.sessionToken);
   }
 
   let rootfsUrl = `${BASE_URL}images/taildrive-rootfs.erofs`;
