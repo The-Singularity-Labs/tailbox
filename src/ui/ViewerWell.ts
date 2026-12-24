@@ -6,12 +6,14 @@ import {
   copyShareLink,
   createFileBridge,
   formatBytes,
+  getCachedDescriptionForPath,
   getCachedTagsForPath,
   getTransport,
   navigateTo,
   openDeepLink,
   openFileTab,
   removeTagFromPath,
+  saveDescriptionForPath,
   shareNativeFile,
   state,
   switchTabPlugin,
@@ -205,15 +207,7 @@ export const ViewerWell = () => html`
               : undefined);
           if (!entry) {
             return [
-              html`
-                <div class="tac-empty-viewer">
-                  ${svgEl('folderOpen', 28)}
-                  <div class="tac-empty-viewer-title">Select a file to inspect</div>
-                  <div class="tac-empty-viewer-sub">
-                    Select a file to inspect its details, or double-click to preview.
-                  </div>
-                </div>
-              `.key('__empty_side_meta__'),
+              html`<div class="tac-empty-viewer">${svgEl('folderOpen', 28)}<div class="tac-empty-viewer-title">Select a file to inspect</div><div class="tac-empty-viewer-sub">Tap a file to view its details before loading a preview.</div></div>`.key('__empty_side_meta__'),
             ];
           }
           const isDir = entry.isDirectory;
@@ -235,8 +229,17 @@ export const ViewerWell = () => html`
                 writable: entry.access === 'rw',
               }).label;
           return [
-            html`
-              <div class="tac-card tac-side-meta-card" data-testid="side-file-metadata">
+            html`<div class="tac-card tac-side-meta-card" data-testid="side-file-metadata">
+                <div class="tac-row" style="justify-content:space-between;align-items:center;">
+                  <button
+                    type="button"
+                    class="tac-btn tac-btn-xs tac-only-mobile"
+                    data-testid="btn-mobile-back-files"
+                    @click="${() => {
+                      state.mobilePane = 'files';
+                    }}"
+                  >← Files</button>
+                </div>
                 <div style="display:flex;align-items:flex-start;gap:12px;">
                   <div style="padding-top:2px;">
                     ${svgEl(
@@ -250,7 +253,7 @@ export const ViewerWell = () => html`
                       ${entry.name}
                     </div>
                     <div style="font-size:12px;color:var(--tac-text-muted);margin-top:2px;">
-                      ${isDir ? 'Double-click to open folder' : 'Double-click to preview'}
+                      ${isDir ? 'Open folder to browse' : 'Tap Open Preview to load file'}
                     </div>
                   </div>
                 </div>
@@ -342,6 +345,27 @@ export const ViewerWell = () => html`
                         </button>
                       `}
                 </div>
+                <div class="tac-desc-editor" data-testid="side-description">
+                  <div class="tac-micro-label">${svgEl('text', 11)} Description</div>
+                  <form
+                    class="tac-desc-form"
+                    @submit="${(e: Event) => {
+                      e.preventDefault();
+                      const ta = (e.currentTarget as HTMLFormElement).querySelector('textarea');
+                      void saveDescriptionForPath(entry.path, ta?.value ?? '', entry);
+                    }}"
+                  >
+                    <textarea
+                      class="tac-input tac-desc-textarea"
+                      rows="3"
+                      data-testid="input-side-description"
+                      placeholder="Add a searchable description..."
+                    >${() => getCachedDescriptionForPath(entry.path)}</textarea>
+                    <div class="tac-row" style="justify-content:flex-end;">
+                      <button type="submit" class="tac-btn tac-btn-xs" data-testid="btn-side-save-description">Save Description</button>
+                    </div>
+                  </form>
+                </div>
                 <div class="tac-tags-editor" data-testid="side-tags">
                   <div class="tac-micro-label">${svgEl('tag', 11)} Tags</div>
                   <div class="tac-tags-list">
@@ -350,16 +374,12 @@ export const ViewerWell = () => html`
                       return tags.length === 0
                         ? [html`<span class="tac-tag-empty">No tags yet.</span>`.key('__no_tag__')]
                         : tags.map((tg) =>
-                            html`
-                              <button
+                            html`<button
                                 type="button"
                                 class="tac-tag-chip active"
                                 title="Remove tag"
                                 @click="${() => void removeTagFromPath(entry.path, tg)}"
-                              >
-                                #${tg} ×
-                              </button>
-                            `.key(tg),
+                              >#${tg} ×</button>`.key(tg),
                           );
                     }}
                   </div>
@@ -382,8 +402,7 @@ export const ViewerWell = () => html`
                     <button type="submit" class="tac-btn tac-btn-xs">Add</button>
                   </form>
                 </div>
-              </div>
-            `.key(entry.path),
+              </div>`.key(entry.path),
           ];
         }}
       </div>

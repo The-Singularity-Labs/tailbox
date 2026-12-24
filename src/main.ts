@@ -17,6 +17,7 @@ unregisterIconLibrary('default');
 import { AppShell } from './ui/AppShell.ts';
 import { bindViewerHostLoop } from './ui/ViewerWell.ts';
 import {
+  dismissIndexPrompt,
   handlePopState,
   openDeepLink,
   parseHashPath,
@@ -36,6 +37,8 @@ function bindGlobalShortcuts(): void {
     } else if (e.key === 'Escape') {
       if (state.activeDialog !== 'none') {
         state.activeDialog = 'none';
+      } else if (state.indexPromptOpen) {
+        dismissIndexPrompt();
       } else if (state.inspectorDrawerOpen) {
         state.inspectorDrawerOpen = false;
       } else if (state.connectionDrawerOpen) {

@@ -2709,3 +2709,94 @@ html.wa-dark .wo-wire-gate polyline {
   margin: 0;
   flex-shrink: 0;
 }
+
+.tac-tag-typeahead {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.tac-tag-typeahead-input {
+  width: 148px;
+  height: 24px !important;
+  font-size: 11.5px !important;
+  padding: 2px 8px !important;
+}
+
+.tac-tag-suggestions {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 190px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--tac-bg-surface);
+  border: 1px solid var(--tac-border-strong);
+  box-shadow: var(--tac-shadow-md);
+  z-index: 40;
+}
+
+.tac-tag-suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--tac-text-primary);
+  font-size: 12px;
+  font-family: var(--tac-font-mono);
+  cursor: pointer;
+  text-align: left;
+}
+
+.tac-tag-suggestion:hover,
+.tac-tag-suggestion.active {
+  background: var(--tac-bg-elevated);
+  border-color: var(--tac-accent-primary);
+}
+
+.tac-tag-suggestion-empty {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--tac-text-muted);
+}
+
+.tac-desc-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tac-border-subtle);
+}
+
+.tac-desc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tac-desc-textarea {
+  width: 100%;
+  min-height: 60px;
+  resize: vertical;
+  font-size: 12.5px !important;
+  line-height: 1.4;
+}
+
+.tac-only-mobile {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .tac-only-mobile {
+    display: inline-flex;
+  }
+}

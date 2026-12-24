@@ -6,6 +6,7 @@ import { FileTable } from './FileTable.ts';
 import { ViewerWell } from './ViewerWell.ts';
 import { ConnectionDrawer } from './ConnectionDrawer.ts';
 import { InspectorDrawer } from './InspectorDrawer.ts';
+import { IndexPromptModal } from './IndexPromptModal.ts';
 import { WipeoutBackdrop } from './WipeoutSvg.ts';
 import { svgEl } from './icons.ts';
 
@@ -69,5 +70,6 @@ export const AppShell = () => html`
 
     ${ConnectionDrawer()}
     ${InspectorDrawer()}
+    ${IndexPromptModal()}
   </div>
 `;

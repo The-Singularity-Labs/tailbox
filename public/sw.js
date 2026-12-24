@@ -2,15 +2,15 @@
 
 const BASE_PATH = new URL('./', self.location.href).pathname;
 const STREAM_PREFIX = `${BASE_PATH}__taildrive`;
-const PWA_CACHE = 'tailbox-pwa-v1';
+const PWA_CACHE = 'tailbox-pwa-v2';
 const ASSETS_CACHE = 'tailbox-assets-v3';
 const PWA_ASSETS = [
-  `${BASE_PATH}manifest.webmanifest`,
-  `${BASE_PATH}icons/tailbox.svg`,
-  `${BASE_PATH}icons/icon-192.png`,
-  `${BASE_PATH}icons/icon-512.png`,
-  `${BASE_PATH}icons/icon-maskable-512.png`,
-  `${BASE_PATH}icons/apple-touch-icon.png`,
+  `${BASE_PATH}manifest.webmanifest?v=2`,
+  `${BASE_PATH}icons/tailbox.svg?v=2`,
+  `${BASE_PATH}icons/icon-192.png?v=2`,
+  `${BASE_PATH}icons/icon-512.png?v=2`,
+  `${BASE_PATH}icons/icon-maskable-512.png?v=2`,
+  `${BASE_PATH}icons/apple-touch-icon.png?v=2`,
 ];
 let sessionToken = '';
 let activeClientId = '';

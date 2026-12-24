@@ -6,7 +6,9 @@ import {
   cancelBuildSearchIndex,
   clearLocalSearchIndex,
   discoverIndexableShares,
+  exportSearchIndexFile,
   formatBytes,
+  importSearchIndexFile,
   persistIfEnabled,
   requestUploadNotifications,
   retryInnerLogin,
@@ -51,7 +53,7 @@ export const ConnectionDrawer = () => html`
     <div class="tac-modal-card" role="dialog" aria-modal="true" aria-labelledby="tailbox-modal-title">
       <div class="tac-modal-header">
         <div class="tac-modal-brand">
-          <img class="tac-brand-mark" src="${`${import.meta.env.BASE_URL}icons/tailbox.svg`}" alt="Tailbox" />
+          <img class="tac-brand-mark" src="${`${import.meta.env.BASE_URL}icons/tailbox.svg?v=2`}" alt="Tailbox" />
           <h2 class="tac-modal-title" id="tailbox-modal-title">Tailbox</h2>
         </div>
         <button
@@ -218,23 +220,7 @@ export const ConnectionDrawer = () => html`
                   ];
                 }
                 return state.availableIndexShares.map((s) =>
-                  html`
-                    <label class="tac-index-share-item">
-                      <input
-                        type="checkbox"
-                        data-testid="${`index-share-${s.share}`}"
-                        checked="${() => state.selectedIndexShares.includes(s.path)}"
-                        disabled="${() => state.indexing}"
-                        @change="${() => toggleIndexShare(s.path)}"
-                      />
-                      <span class="tac-mono tac-truncate" style="flex:1;" title="${s.path}">${s.machine} / ${s.share}</span>
-                      ${s.access === 'ro'
-                        ? html`<wa-badge variant="warning" class="tac-access-badge">RO</wa-badge>`
-                        : s.access === 'rw'
-                          ? html`<wa-badge variant="success" class="tac-access-badge">RW</wa-badge>`
-                          : ''}
-                    </label>
-                  `.key(s.path),
+                  html`<label class="tac-index-share-item"><input type="checkbox" data-testid="${`index-share-${s.share}`}" checked="${() => state.selectedIndexShares.includes(s.path)}" disabled="${() => state.indexing}" @change="${() => toggleIndexShare(s.path)}" /><span class="tac-mono tac-truncate" style="flex:1;" title="${s.path}">${s.machine} / ${s.share}</span>${s.access === 'ro' ? html`<wa-badge variant="warning" class="tac-access-badge">RO</wa-badge>` : s.access === 'rw' ? html`<wa-badge variant="success" class="tac-access-badge">RW</wa-badge>` : ''}</label>`.key(s.path),
                 );
               }}
             </div>
@@ -245,6 +231,7 @@ export const ConnectionDrawer = () => html`
             <span>Folders</span><span>${() => state.indexFolderCount.toLocaleString()}</span>
             <span>Content size</span><span>${() => (state.indexContentBytes > 0 ? formatBytes(state.indexContentBytes) : '--')}</span>
             <span>Tags</span><span>${() => (state.indexTagCount > 0 ? `${state.indexTagCount} (${state.indexTaggedItemCount} ${state.indexTaggedItemCount === 1 ? 'item' : 'items'})` : '0')}</span>
+            <span>Descriptions</span><span>${() => state.indexDescribedCount.toLocaleString()}</span>
             <span>Index storage</span><span>${() => (state.indexByteLength > 0 ? formatBytes(state.indexByteLength) : '--')}</span>
             <span>Last updated</span><span>${() => (state.indexLastUpdated ? new Date(state.indexLastUpdated).toLocaleString() : 'Never')}</span>
           </div>
@@ -293,6 +280,38 @@ export const ConnectionDrawer = () => html`
             >
               <span>Clear Index</span>
             </button>
+          </div>
+          <div class="tac-row" style="gap:6px;flex-wrap:wrap;">
+            <button
+              type="button"
+              class="tac-btn tac-btn-xs"
+              data-testid="btn-export-index"
+              disabled="${() => state.indexing || (state.indexTotalItems === 0 && state.indexTagCount === 0 && state.indexDescribedCount === 0)}"
+              @click="${() => void exportSearchIndexFile()}"
+            >
+              ${svgEl('download', 12)}
+              <span>Export Index</span>
+            </button>
+            <label
+              class="tac-btn tac-btn-xs"
+              data-testid="btn-import-index"
+              style="cursor:pointer;"
+            >
+              ${svgEl('upload', 12)}
+              <span>Import Index</span>
+              <input
+                type="file"
+                accept=".tbidx,.tailbox-index,.db,.sqlite,.bin"
+                data-testid="input-import-index"
+                style="display:none;"
+                @change="${(e: Event) => {
+                  const input = e.target as HTMLInputElement;
+                  const file = input.files?.[0];
+                  input.value = '';
+                  if (file) void importSearchIndexFile(file);
+                }}"
+              />
+            </label>
           </div>
         </div>
 

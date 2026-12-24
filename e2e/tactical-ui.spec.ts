@@ -14,19 +14,33 @@ test('3-zone Tactical Console UI, keyboard nav, CRUD, RO 403, and multi-tab view
     }
   });
 
+  await page.addInitScript(() => {
+    localStorage.setItem('tailbox_index_prompt_seen_v1', '1');
+  });
   await page.goto('/?mock=1');
 
   // Top bar friendly status pill & mock state
   await expect(page.getByTestId('pill-status')).toContainText('Connected');
 
-  // Verify PWA manifest is served cleanly with standalone display
+  // Verify PWA manifest is served cleanly with standalone display and versioned icons
   const manifest = await page.evaluate(async () => {
-    const res = await fetch('/manifest.webmanifest');
-    return { status: res.status, json: await res.json() };
+    const res = await fetch('/manifest.webmanifest?v=2');
+    const json = await res.json();
+    const iconStatuses = await Promise.all(
+      (json.icons || []).map(async (ic: { src: string }) => {
+        const r = await fetch(`/${ic.src}`);
+        return { src: ic.src, status: r.status };
+      }),
+    );
+    return { status: res.status, json, iconStatuses };
   });
   expect(manifest.status).toBe(200);
   expect(manifest.json.display).toBe('standalone');
   expect(manifest.json.short_name).toBe('Tailbox');
+  for (const ic of manifest.iconStatuses) {
+    expect(ic.src).toContain('?v=2');
+    expect(ic.status).toBe(200);
+  }
 
   // Lazy Share Tree expansion: taildrive.test -> nas-01 -> mediarw / docsro
   const tree = page.getByTestId('share-tree');
@@ -173,6 +187,9 @@ test('3-zone Tactical Console UI, keyboard nav, CRUD, RO 403, and multi-tab view
 });
 
 test('Hash deep-link opens target folder and file directly (?mock=1#/path)', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('tailbox_index_prompt_seen_v1', '1');
+  });
   await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/notes.md');
   await expect(page.getByTestId('entry-table')).toContainText('notes.md');
   await expect(page.getByTestId('tab-notes.md')).toBeVisible();
@@ -204,6 +221,9 @@ test('Mobile viewport (390x844): single-pane nav, single-tap open, drawer fit, n
     }
   });
 
+  await page.addInitScript(() => {
+    localStorage.setItem('tailbox_index_prompt_seen_v1', '1');
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?mock=1');
 
@@ -221,9 +241,14 @@ test('Mobile viewport (390x844): single-pane nav, single-tap open, drawer fit, n
   await expect(tree).toContainText('mediarw');
   await tree.getByText('mediarw').click();
 
-  // Single-tap file opens Viewer pane directly on mobile
+  // Single-tap file opens metadata first on mobile (does NOT auto-preview)
   await expect(page.getByTestId('entry-table')).toContainText('notes.md');
   await page.getByTestId('row-notes.md').click();
+  await expect(page.getByTestId('side-file-metadata')).toBeVisible();
+  await expect(page.getByTestId('side-file-metadata')).toContainText('notes.md');
+  await expect(page.getByTestId('tab-notes.md')).toHaveCount(0);
+  await expect(page.getByTestId('btn-side-open')).toBeVisible();
+  await page.getByTestId('btn-side-open').click();
   await expect(page.getByTestId('viewer-body')).toBeVisible();
   await expect(page.getByTestId('viewer-body')).toContainText('Tactical Field Notes');
   await expect(page.getByTestId('mobile-tab-viewer')).toContainText('Viewer (1)');
@@ -246,6 +271,7 @@ test('Mobile viewport (390x844): single-pane nav, single-tap open, drawer fit, n
 
 test('Home button, browser Back history, ?open= deep link, and native Share File', async ({ page }) => {
   await page.addInitScript(() => {
+    localStorage.setItem('tailbox_index_prompt_seen_v1', '1');
     (window as any).__sharedCalls = [];
     Object.defineProperty(navigator, 'canShare', {
       configurable: true,
@@ -322,35 +348,47 @@ test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero pha
   expect(metrics.wrapScrollW).toBeLessThanOrEqual(metrics.wrapClientW);
   expect(metrics.wrapScrollH).toBeLessThanOrEqual(metrics.wrapClientH);
 
-  // 2. Verify indexing does NOT auto-start, shares are strictly opt-in, no SQLite/FTS jargon, and no mode toggle
+  // 2. First-load one-time Search Index setup prompt opens automatically and runs live indexing
   await expect(page.getByTestId('btn-toggle-global-search')).toHaveCount(0);
+  await expect(page.getByTestId('modal-index-prompt')).toHaveClass(/open/);
+  await expect(page.getByTestId('modal-index-prompt')).not.toContainText(/sqlite|fts/i);
+  await expect(page.getByTestId('btn-prompt-start-index')).toBeDisabled();
+  await expect(page.getByTestId('prompt-index-share-mediarw')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('prompt-index-share-docsro')).toBeVisible();
+
+  // Opt in ONLY mediarw inside the first-load prompt and watch live progress to 100%
+  await page.getByTestId('prompt-index-share-mediarw').check();
+  await expect(page.getByTestId('btn-prompt-start-index')).toBeEnabled();
+  await expect(page.getByTestId('btn-prompt-start-index')).toContainText('Start Indexing (1)');
+  await page.getByTestId('btn-prompt-start-index').click();
+  await expect(page.getByTestId('prompt-index-progress')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('prompt-index-progress')).toContainText('100%', { timeout: 15_000 });
+  await expect(page.getByTestId('btn-prompt-done')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('btn-prompt-done').click();
+  await expect(page.getByTestId('modal-index-prompt')).not.toHaveClass(/open/);
+  await expect(page.getByTestId('banner-ok')).toContainText('Search index ready', { timeout: 15_000 });
+
+  // Verify Account settings shows useful stats without SQLite/FTS jargon
   await page.getByTestId('btn-open-connect').click();
   await expect(page.getByTestId('account-search-index')).toBeVisible();
-  await expect(page.getByTestId('account-search-index')).toContainText('Not built');
-  await expect(page.getByTestId('account-search-index')).not.toContainText(/sqlite|fts/i);
-  await expect(page.getByTestId('btn-build-index')).toBeDisabled();
-  await expect(page.getByTestId('index-share-mediarw')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId('index-share-docsro')).toBeVisible();
-
-  // Opt in ONLY mediarw first
-  await page.getByTestId('index-share-mediarw').check();
-  await expect(page.getByTestId('btn-build-index')).toBeEnabled();
-  await expect(page.getByTestId('btn-build-index')).toContainText('Build Index (1)');
-  await page.getByTestId('btn-build-index').click();
-  await expect(page.getByTestId('index-progress-box')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('index-progress-box')).toContainText('100%', { timeout: 15_000 });
   await expect(page.getByTestId('account-search-index')).toContainText('Ready');
+  await expect(page.getByTestId('account-search-index')).not.toContainText(/sqlite|fts/i);
   const statsText = await page.getByTestId('index-stats').textContent();
   expect(statsText).toContain('Shares');
   expect(statsText).toContain('1 / 2 selected');
   expect(statsText).toContain('Files');
   expect(statsText).toContain('Folders');
   expect(statsText).toContain('Content size');
+  expect(statsText).toContain('Descriptions');
   expect(statsText).toContain('Index storage');
   expect(statsText).not.toMatch(/Content size--/);
   expect(statsText).not.toMatch(/Index storage--/);
   await page.getByTestId('btn-open-files').click();
-  await expect(page.getByTestId('banner-ok')).toContainText('Search index ready', { timeout: 15_000 });
+
+  // Verify reloading does NOT re-show the one-time prompt
+  await page.reload();
+  await expect(page.getByTestId('entry-table')).toContainText('taildrive.test');
+  await expect(page.getByTestId('modal-index-prompt')).not.toHaveClass(/open/);
 
   // Unified search: navigate to unindexed docsro and verify both in-view (unindexed) & indexed mediarw hits appear together
   await page.goto('/?mock=1#/taildrive.test/nas-01/docsro/');
@@ -375,7 +413,7 @@ test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero pha
   await page.getByTestId('btn-open-files').click();
   await page.getByTestId('input-filter').fill('');
 
-  // 3. Navigate to notes.md, verify separate viewer Share File & Copy Link buttons, add custom tag
+  // 3. Navigate to notes.md, verify separate viewer Share File & Copy Link buttons, add custom tags & searchable description
   await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/notes.md');
   await expect(page.getByTestId('btn-viewer-share-file')).toBeVisible();
   await expect(page.getByTestId('btn-copy-file-link')).toBeVisible();
@@ -383,22 +421,71 @@ test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero pha
   await page.getByTestId('btn-open-inspector').click();
   await expect(page.getByTestId('drawer-inspector')).toHaveClass(/open/);
   await expect(page.getByTestId('drawer-inspector')).not.toContainText(/sqlite|fts/i);
+  await page.getByTestId('input-inspector-description').fill('Annual homestead backup inventory');
+  await page.getByTestId('btn-inspector-save-description').click();
+  await expect(page.getByTestId('banner-ok')).toContainText('Saved file description.');
   await page.getByTestId('input-add-tag').fill('family');
   await page.getByTestId('btn-add-tag').click();
   await expect(page.getByTestId('inspector-tag-family')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('input-add-tag').fill('finance');
+  await page.getByTestId('btn-add-tag').click();
+  await expect(page.getByTestId('inspector-tag-finance')).toBeVisible({ timeout: 10_000 });
   await page.keyboard.press('Escape');
 
-  // Switch to Files pane on mobile and filter by tag chip & unified search across folders without any toggle
+  // Switch to Files pane on mobile and test description search + tag type-ahead filter
   await page.getByTestId('mobile-tab-files').click();
+  await page.getByTestId('input-filter').fill('homestead');
+  await expect(page.getByTestId('row-notes.md')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('input-filter').fill('');
+
   await expect(page.getByTestId('tag-filter-bar')).toBeVisible();
-  await page.getByTestId('tag-chip-family').click();
+  await page.getByTestId('input-tag-filter').focus();
+  await page.getByTestId('input-tag-filter').fill('fi');
+  await expect(page.getByTestId('tag-typeahead-menu')).toBeVisible();
+  await expect(page.getByTestId('tag-suggestion-finance')).toBeVisible();
+  await page.getByTestId('input-tag-filter').press('Enter');
   await expect(page.getByTestId('row-notes.md')).toBeVisible();
   await page.getByTestId('btn-clear-tag-filter').click();
 
   await page.getByTestId('input-filter').fill('policy');
   await expect(page.getByTestId('search-row-policy.json')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('input-filter').fill('');
 
-  // 4. Open EPUB, test Full Screen + Exit Full Screen, and tap-right page navigation
+  // 4. Export search index, wipe local index state, re-import, and verify files/tags/descriptions restored
+  await page.getByTestId('btn-open-connect').click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('btn-export-index').click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^tailbox-search-index-.*\.tbidx$/);
+  const downloadedPath = await download.path();
+  expect(downloadedPath).toBeTruthy();
+
+  // Simulate a fresh user who already sees an existing index prompt flag set, importing the shared index
+  await page.evaluate(async () => {
+    localStorage.removeItem('tailbox_sqlite_meta_v1');
+    localStorage.removeItem('tailbox_sqlite_db_v1');
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase('tailbox_sqlite_idb_v1');
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    });
+  });
+  await page.reload();
+  await expect(page.getByTestId('entry-table')).toContainText('notes.md');
+  await page.getByTestId('btn-open-connect').click();
+  await page.getByTestId('input-import-index').setInputFiles(downloadedPath!);
+  await expect(page.getByTestId('banner-ok')).toContainText('Imported search index:', { timeout: 15_000 });
+  await expect(page.getByTestId('index-stats')).toContainText('Descriptions');
+  await page.getByTestId('btn-open-files').click();
+  await page.goto('/?mock=1#/taildrive.test/nas-01/docsro/');
+  await expect(page.getByTestId('row-policy.json')).toBeVisible();
+  await page.getByTestId('input-filter').fill('homestead');
+  await expect(page.getByTestId('search-row-notes.md')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('input-filter').fill('');
+
+  // 5. Open EPUB, test Full Screen + Exit Full Screen, and tap-right page navigation
   await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/story.epub');
   await expect(page.getByTestId('epub-status')).not.toContainText('Loading book...', { timeout: 10_000 });
   await expect(page.getByTestId('epub-host').locator('iframe')).toBeVisible({ timeout: 10_000 });
@@ -426,4 +513,25 @@ test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero pha
 
   expect(errors).toEqual([]);
   expect(externalRequests).toEqual([]);
+});
+
+test('First-load index prompt shows once even when an existing index meta is present and Skip dismisses permanently', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('__seeded_prompt_test')) {
+      sessionStorage.setItem('__seeded_prompt_test', '1');
+      localStorage.removeItem('tailbox_index_prompt_seen_v1');
+      localStorage.setItem(
+        'tailbox_sqlite_meta_v1',
+        JSON.stringify({ fileCount: 3, folderCount: 1, totalItems: 4, tagCount: 0, byteLength: 4096, lastIndexedAt: Date.now() }),
+      );
+    }
+  });
+  await page.goto('/?mock=1');
+  await expect(page.getByTestId('modal-index-prompt')).toHaveClass(/open/);
+  await page.getByTestId('btn-prompt-skip').click();
+  await expect(page.getByTestId('modal-index-prompt')).not.toHaveClass(/open/);
+
+  await page.reload();
+  await expect(page.getByTestId('entry-table')).toContainText('taildrive.test');
+  await expect(page.getByTestId('modal-index-prompt')).not.toHaveClass(/open/);
 });

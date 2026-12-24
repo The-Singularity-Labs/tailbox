@@ -5,11 +5,14 @@ import {
   addTag,
   clearSearchIndex,
   exportDbBytes,
+  getAllDescriptions,
+  getDescriptionForPath,
   importDbBytes,
   listAllTags,
   parseSearchQuery,
   removeTag,
   searchIndex,
+  setDescription,
   upsertEntries,
 } from './search-index.ts';
 
@@ -108,15 +111,54 @@ describe('SQLite FTS5 search index & custom tags', () => {
     expect(await searchIndex('tag:finance')).toEqual([]);
   });
 
+  it('supports multi-tag filtering', async () => {
+    await upsertEntries(SAMPLE_ENTRIES);
+    await addTag('/taildrive.test/nas-01/docsro/tax_2026.pdf', 'finance');
+    await addTag('/taildrive.test/nas-01/docsro/tax_2026.pdf', '2026');
+    await addTag('/taildrive.test/nas-01/mediarw/notes.md', 'finance');
+
+    const both = await searchIndex('', { activeTags: ['finance', '2026'] });
+    expect(both.map((h) => h.name)).toEqual(['tax_2026.pdf']);
+  });
+
+  it('stores, searches, preserves, and clears file descriptions', async () => {
+    await upsertEntries(SAMPLE_ENTRIES);
+    const saved = await setDescription(
+      '/taildrive.test/nas-01/mediarw/notes.md',
+      'Quarterly roadmap and server migration checklist',
+    );
+    expect(saved.description).toBe('Quarterly roadmap and server migration checklist');
+    expect(saved.stats.describedItemCount).toBe(1);
+    expect(await getDescriptionForPath('/taildrive.test/nas-01/mediarw/notes.md')).toContain('migration');
+    expect((await getAllDescriptions()).length).toBe(1);
+
+    const hits = await searchIndex('migration');
+    expect(hits.map((h) => h.name)).toEqual(['notes.md']);
+    expect(hits[0].description).toContain('Quarterly roadmap');
+
+    // Re-index and clearSearchIndex(true) must preserve descriptions
+    await upsertEntries(SAMPLE_ENTRIES);
+    expect((await searchIndex('checklist')).map((h) => h.name)).toEqual(['notes.md']);
+
+    await clearSearchIndex(true);
+    expect(await getDescriptionForPath('/taildrive.test/nas-01/mediarw/notes.md')).toContain('migration');
+
+    // Clearing description removes it from count and search
+    const cleared = await setDescription('/taildrive.test/nas-01/mediarw/notes.md', '   ');
+    expect(cleared.stats.describedItemCount).toBe(0);
+    expect(await searchIndex('migration')).toEqual([]);
+  });
+
   it('handles punctuation safely without throwing FTS5 syntax errors', async () => {
     await upsertEntries(SAMPLE_ENTRIES);
     const hits = await searchIndex('foo-bar.ts (1) "quoted"*');
     expect(Array.isArray(hits)).toBe(true);
   });
 
-  it('round-trips files, FTS5 index, and tags via export/deserialize', async () => {
+  it('round-trips files, FTS5 index, tags, and descriptions via export/deserialize and rejects invalid bytes', async () => {
     await upsertEntries(SAMPLE_ENTRIES);
     await addTag('/taildrive.test/nas-01/mediarw/notes.md', 'reading');
+    await setDescription('/taildrive.test/nas-01/mediarw/notes.md', 'Family vacation notes');
 
     const exported = await exportDbBytes();
     expect(exported.byteLength).toBeGreaterThan(0);
@@ -127,7 +169,13 @@ describe('SQLite FTS5 search index & custom tags', () => {
     const restored = await importDbBytes(exported);
     expect(restored.fileCount).toBe(3);
     expect(restored.tagCount).toBe(1);
+    expect(restored.describedItemCount).toBe(1);
     expect((await searchIndex('tag:reading')).map((h) => h.name)).toEqual(['notes.md']);
+    expect((await searchIndex('vacation')).map((h) => h.name)).toEqual(['notes.md']);
     expect((await searchIndex('brid')).map((h) => h.name)).toEqual(['bridge.ts']);
+
+    await expect(importDbBytes(new TextEncoder().encode('not a sqlite index'))).rejects.toThrow(
+      'Invalid search index file.',
+    );
   });
 });

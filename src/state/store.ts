@@ -26,14 +26,18 @@ import {
 import {
   addTag,
   clearSearchIndex,
+  exportDbBytes,
+  getAllDescriptions,
   getAllTagEntries,
   getTagsForPath,
+  importDbBytes,
   initSearchIndex,
   listAllTags,
   parseSearchQuery,
   removeIndexedPath,
   removeTag,
   searchIndex,
+  setDescription,
   upsertEntries,
   type IndexStats,
   type ParsedSearchQuery,
@@ -185,13 +189,14 @@ export type AppState = {
   announcement: string;
   logs: string[];
 
-  // Local search index & custom tags
+  // Local search index, descriptions & custom tags
   indexFileCount: number;
   indexFolderCount: number;
   indexTotalItems: number;
   indexContentBytes: number;
   indexTagCount: number;
   indexTaggedItemCount: number;
+  indexDescribedCount: number;
   indexLastUpdated: number;
   indexByteLength: number;
   indexFoldersScanned: number;
@@ -200,10 +205,14 @@ export type AppState = {
   indexPercent: number;
   indexing: boolean;
   indexingProgress: string;
+  indexPromptOpen: boolean;
   availableIndexShares: IndexShareOption[];
   loadingIndexShares: boolean;
   selectedIndexShares: string[];
-  activeTagFilter: string;
+  activeTagFilters: string[];
+  tagFilterQuery: string;
+  tagTypeaheadOpen: boolean;
+  tagTypeaheadIndex: number;
   allTags: TagSummary[];
   tagsVersion: number;
   selectedItemTags: string[];
@@ -279,6 +288,7 @@ function loadInitialViewMode(): 'list' | 'grid' {
 }
 
 const INDEX_SHARES_KEY = 'tailbox_index_shares_v1';
+const INDEX_PROMPT_SEEN_KEY = 'tailbox_index_prompt_seen_v1';
 
 function loadSelectedIndexShares(): string[] {
   if (typeof localStorage === 'undefined') return [];
@@ -412,6 +422,7 @@ export const state = reactive<AppState>({
   indexContentBytes: 0,
   indexTagCount: 0,
   indexTaggedItemCount: 0,
+  indexDescribedCount: 0,
   indexLastUpdated: 0,
   indexByteLength: 0,
   indexFoldersScanned: 0,
@@ -420,10 +431,14 @@ export const state = reactive<AppState>({
   indexPercent: 0,
   indexing: false,
   indexingProgress: '',
+  indexPromptOpen: false,
   availableIndexShares: [],
   loadingIndexShares: false,
   selectedIndexShares: loadSelectedIndexShares(),
-  activeTagFilter: '',
+  activeTagFilters: [],
+  tagFilterQuery: '',
+  tagTypeaheadOpen: false,
+  tagTypeaheadIndex: 0,
   allTags: [],
   tagsVersion: 0,
   selectedItemTags: [],
@@ -693,6 +708,7 @@ export function syncHashToPath(path: string, opts?: { replace?: boolean }): void
 
 export async function goHome(): Promise<void> {
   state.activeDialog = 'none';
+  if (state.indexPromptOpen) dismissIndexPrompt();
   state.inspectorDrawerOpen = false;
   state.connectionDrawerOpen = false;
   state.viewerMaximized = false;
@@ -709,6 +725,10 @@ export async function goHome(): Promise<void> {
 export async function handlePopState(): Promise<void> {
   if (state.activeDialog !== 'none') {
     state.activeDialog = 'none';
+    return;
+  }
+  if (state.indexPromptOpen) {
+    dismissIndexPrompt();
     return;
   }
   if (state.inspectorDrawerOpen) {
@@ -1056,6 +1076,7 @@ function handleWorkerMessage(ev: MessageEvent): void {
         void refreshTreeRoot();
         const deepLink = parseHashPath();
         void (deepLink ? openDeepLink(deepLink) : navigateTo('/'));
+        maybeOpenFirstLoadIndexPrompt();
       }
       break;
     }
@@ -1266,12 +1287,21 @@ export async function wipeAndLogout(): Promise<void> {
 }
 
 export async function restoreSavedSession(): Promise<void> {
-  // Only load persisted search index Wasm if an index or custom tags already exist.
+  // Only load persisted search index Wasm if an index, tags, or descriptions already exist.
   try {
     const rawMeta = typeof localStorage !== 'undefined' ? localStorage.getItem('tailbox_sqlite_meta_v1') : null;
     if (rawMeta) {
-      const meta = JSON.parse(rawMeta) as { totalItems?: number; fileCount?: number; tagCount?: number };
-      if ((meta.totalItems ?? meta.fileCount ?? 0) > 0 || (meta.tagCount ?? 0) > 0) {
+      const meta = JSON.parse(rawMeta) as {
+        totalItems?: number;
+        fileCount?: number;
+        tagCount?: number;
+        describedItemCount?: number;
+      };
+      if (
+        (meta.totalItems ?? meta.fileCount ?? 0) > 0 ||
+        (meta.tagCount ?? 0) > 0 ||
+        (meta.describedItemCount ?? 0) > 0
+      ) {
         void refreshIndexState();
       }
     }
@@ -1286,6 +1316,7 @@ export async function restoreSavedSession(): Promise<void> {
     } else {
       await navigateTo('/');
     }
+    maybeOpenFirstLoadIndexPrompt();
     return;
   }
   const saved = await loadSessionState();
@@ -1677,7 +1708,7 @@ export function switchTabPlugin(path: string, pluginId: string): void {
   state.openTabs = state.openTabs.map((t) => (t.path === path ? { ...t, pluginId } : t));
 }
 
-// --- Local Search Index & Custom Tags ---
+// --- Local Search Index, Descriptions & Custom Tags ---
 
 export interface UnifiedSearchResult {
   path: string;
@@ -1687,6 +1718,7 @@ export interface UnifiedSearchResult {
   lastModified: string;
   isDirectory: boolean;
   tags: string[];
+  description: string;
   inCurrentFolder: boolean;
   entry?: TaildriveEntry;
 }
@@ -1694,6 +1726,7 @@ export interface UnifiedSearchResult {
 let indexAbortFlag = false;
 let searchSeq = 0;
 const itemTagsMap = new Map<string, string[]>();
+const itemDescriptionsMap = new Map<string, string>();
 
 function applyIndexStats(stats: IndexStats, opts?: { keepByteLengthIfZero?: boolean }): void {
   state.indexFileCount = stats.fileCount;
@@ -1702,9 +1735,41 @@ function applyIndexStats(stats: IndexStats, opts?: { keepByteLengthIfZero?: bool
   state.indexContentBytes = stats.totalContentBytes;
   state.indexTagCount = stats.tagCount;
   state.indexTaggedItemCount = stats.taggedItemCount;
+  state.indexDescribedCount = stats.describedItemCount;
   state.indexLastUpdated = stats.lastIndexedAt;
   if (!opts?.keepByteLengthIfZero || stats.byteLength > 0) {
     state.indexByteLength = stats.byteLength;
+  }
+}
+
+function hasSeenIndexPrompt(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    return localStorage.getItem(INDEX_PROMPT_SEEN_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function markIndexPromptSeen(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(INDEX_PROMPT_SEEN_KEY, '1');
+  } catch {
+    // ignore
+  }
+}
+
+export function dismissIndexPrompt(): void {
+  markIndexPromptSeen();
+  state.indexPromptOpen = false;
+}
+
+export function maybeOpenFirstLoadIndexPrompt(): void {
+  if (hasSeenIndexPrompt()) return;
+  state.indexPromptOpen = true;
+  if (state.availableIndexShares.length === 0 && !state.loadingIndexShares) {
+    void discoverIndexableShares();
   }
 }
 
@@ -1714,8 +1779,28 @@ export function getCachedTagsForPath(path: string): string[] {
   return itemTagsMap.get(path) ?? [];
 }
 
+export function getCachedDescriptionForPath(path: string): string {
+  void state.tagsVersion;
+  return itemDescriptionsMap.get(path) ?? '';
+}
+
 export function isSearchActive(): boolean {
-  return state.filterQuery.trim().length > 0 || Boolean(state.activeTagFilter);
+  return state.filterQuery.trim().length > 0 || state.activeTagFilters.length > 0;
+}
+
+export function matchingTagSuggestions(rawQuery?: string): TagSummary[] {
+  const q = (rawQuery ?? state.tagFilterQuery).trim().toLowerCase().replace(/^#+/, '');
+  const active = state.activeTagFilters;
+  const list = state.allTags.filter((t) => !active.includes(t.tag) && (!q || t.tag.includes(q)));
+  list.sort((a, b) => {
+    if (q) {
+      const aPrefix = a.tag.startsWith(q) ? 0 : 1;
+      const bPrefix = b.tag.startsWith(q) ? 0 : 1;
+      if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+    }
+    return b.count - a.count || a.tag.localeCompare(b.tag);
+  });
+  return list.slice(0, 12);
 }
 
 function matchesInViewEntry(entry: TaildriveEntry, parsed: ParsedSearchQuery): boolean {
@@ -1729,8 +1814,9 @@ function matchesInViewEntry(entry: TaildriveEntry, parsed: ParsedSearchQuery): b
     return false;
   }
   const lowerName = entry.name.toLowerCase();
+  const lowerDesc = getCachedDescriptionForPath(entry.path).toLowerCase();
   for (const tok of parsed.freeTokens) {
-    if (!lowerName.includes(tok) && !entryTags.some((tg) => tg.includes(tok))) {
+    if (!lowerName.includes(tok) && !lowerDesc.includes(tok) && !entryTags.some((tg) => tg.includes(tok))) {
       return false;
     }
   }
@@ -1738,7 +1824,7 @@ function matchesInViewEntry(entry: TaildriveEntry, parsed: ParsedSearchQuery): b
 }
 
 export function unifiedSearchResults(): UnifiedSearchResult[] {
-  const parsed = parseSearchQuery(state.filterQuery, state.activeTagFilter);
+  const parsed = parseSearchQuery(state.filterQuery, state.activeTagFilters);
   const inView = state.entries.filter((e) => matchesInViewEntry(e, parsed));
   const dir = state.sortDir === 'asc' ? 1 : -1;
   inView.sort((a, b) => {
@@ -1760,6 +1846,7 @@ export function unifiedSearchResults(): UnifiedSearchResult[] {
       lastModified: e.lastModified,
       isDirectory: e.isDirectory,
       tags: getCachedTagsForPath(e.path),
+      description: getCachedDescriptionForPath(e.path),
       inCurrentFolder: true,
       entry: e,
     });
@@ -1775,6 +1862,7 @@ export function unifiedSearchResults(): UnifiedSearchResult[] {
       lastModified: hit.lastModified,
       isDirectory: hit.isDir,
       tags: hit.tags,
+      description: hit.description,
       inCurrentFolder: false,
     });
   }
@@ -1792,6 +1880,11 @@ async function refreshIndexState(): Promise<void> {
       const list = itemTagsMap.get(row.path) ?? [];
       list.push(row.tag);
       itemTagsMap.set(row.path, list);
+    }
+    const descs = await getAllDescriptions();
+    itemDescriptionsMap.clear();
+    for (const row of descs) {
+      itemDescriptionsMap.set(row.path, row.description);
     }
     state.tagsVersion++;
   } catch (err) {
@@ -1821,12 +1914,12 @@ export async function runUnifiedSearch(): Promise<void> {
     state.searchResults = [];
     return;
   }
-  if (state.indexTotalItems === 0 && state.indexTagCount === 0) {
+  if (state.indexTotalItems === 0 && state.indexTagCount === 0 && state.indexDescribedCount === 0) {
     state.searchResults = [];
     return;
   }
   try {
-    const hits = await searchIndex(state.filterQuery, { activeTag: state.activeTagFilter });
+    const hits = await searchIndex(state.filterQuery, { activeTags: state.activeTagFilters });
     if (seq !== searchSeq) return;
     state.searchResults = hits;
   } catch (err) {
@@ -1836,9 +1929,91 @@ export async function runUnifiedSearch(): Promise<void> {
   }
 }
 
-export function setActiveTagFilter(tag: string): void {
-  state.activeTagFilter = state.activeTagFilter === tag ? '' : tag;
+export function toggleActiveTagFilter(tag: string): void {
+  const clean = tag.trim().toLowerCase().replace(/^#+/, '');
+  if (!clean) return;
+  if (state.activeTagFilters.includes(clean)) {
+    state.activeTagFilters = state.activeTagFilters.filter((t) => t !== clean);
+  } else {
+    state.activeTagFilters = [...state.activeTagFilters, clean];
+  }
+  state.tagFilterQuery = '';
+  state.tagTypeaheadIndex = 0;
   void runUnifiedSearch();
+}
+
+export function clearActiveTagFilters(): void {
+  state.activeTagFilters = [];
+  state.tagFilterQuery = '';
+  state.tagTypeaheadIndex = 0;
+  void runUnifiedSearch();
+}
+
+export async function saveDescriptionForPath(
+  path: string,
+  rawDescription: string,
+  entryMeta?: Partial<TaildriveEntry>,
+): Promise<void> {
+  if (!path) return;
+  try {
+    const { description, stats } = await setDescription(path, rawDescription, entryMeta);
+    applyIndexStats(stats);
+    if (description) {
+      itemDescriptionsMap.set(path, description);
+    } else {
+      itemDescriptionsMap.delete(path);
+    }
+    state.tagsVersion++;
+    if (isSearchActive()) {
+      await runUnifiedSearch();
+    }
+    state.lastSuccess = description ? 'Saved file description.' : 'Cleared file description.';
+    announce(state.lastSuccess);
+  } catch (err) {
+    state.lastError = `Description error: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+export async function exportSearchIndexFile(): Promise<void> {
+  try {
+    const bytes = await exportDbBytes();
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tailbox-search-index-${dateStamp}.tbidx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    state.lastSuccess = 'Downloaded search index.';
+    announce(state.lastSuccess);
+  } catch (err) {
+    state.lastError = `Export error: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+export async function importSearchIndexFile(file: File): Promise<boolean> {
+  state.lastError = '';
+  try {
+    const buf = await file.arrayBuffer();
+    const stats = await importDbBytes(new Uint8Array(buf));
+    applyIndexStats(stats);
+    await refreshIndexState();
+    if (isSearchActive()) {
+      await runUnifiedSearch();
+    }
+    state.indexPercent = state.indexTotalItems > 0 ? 100 : 0;
+    state.lastSuccess = `Imported search index: ${state.indexFileCount} files, ${state.indexTagCount} tags, ${state.indexDescribedCount} descriptions.`;
+    announce(state.lastSuccess);
+    return true;
+  } catch (err) {
+    state.lastError = `Import error: ${err instanceof Error ? err.message : String(err)}`;
+    return false;
+  }
 }
 
 export async function addTagToPath(
@@ -1875,8 +2050,8 @@ export async function removeTagFromPath(path: string, tag: string): Promise<void
     itemTagsMap.set(path, tags);
     state.tagsVersion++;
     state.allTags = await listAllTags();
-    if (state.activeTagFilter === tag && !state.allTags.some((t) => t.tag === tag)) {
-      state.activeTagFilter = '';
+    if (state.activeTagFilters.includes(tag) && !state.allTags.some((t) => t.tag === tag)) {
+      state.activeTagFilters = state.activeTagFilters.filter((t) => t !== tag);
     }
     if ((state.selectedPath || state.activeTabPath) === path) {
       state.selectedItemTags = tags;
@@ -2058,11 +2233,12 @@ export async function clearLocalSearchIndex(keepTags = true): Promise<void> {
     state.searchResults = [];
     if (!keepTags) {
       itemTagsMap.clear();
-      state.activeTagFilter = '';
+      itemDescriptionsMap.clear();
+      state.activeTagFilters = [];
       state.selectedItemTags = [];
       state.tagsVersion++;
     }
-    state.lastSuccess = keepTags ? 'Cleared file index (kept custom tags).' : 'Cleared search index and tags.';
+    state.lastSuccess = keepTags ? 'Cleared file index (kept tags & descriptions).' : 'Cleared search index, tags, and descriptions.';
   } catch (err) {
     state.lastError = `Clear index error: ${err instanceof Error ? err.message : String(err)}`;
   }

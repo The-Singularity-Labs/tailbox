@@ -1,6 +1,7 @@
 import { html, type ArrowTemplate } from '@arrow-js/core';
 import {
   cancelLoadAllThumbnails,
+  clearActiveTagFilters,
   copyShareLink,
   createFolder,
   deleteEntry,
@@ -13,16 +14,17 @@ import {
   isSearchActive,
   loadAllFolderThumbnails,
   loadSingleThumbnail,
+  matchingTagSuggestions,
   navigateTo,
   navigateUp,
   openDeepLink,
   openFileTab,
   renameEntry,
   runUnifiedSearch,
-  setActiveTagFilter,
   setViewMode,
   shareNativeFile,
   state,
+  toggleActiveTagFilter,
   uncachedThumbEntries,
   unifiedSearchResults,
   uploadFiles,
@@ -176,13 +178,22 @@ function syncTagChipClasses(): void {
   if (typeof document === 'undefined') return;
   const nodes = document.querySelectorAll<HTMLElement>('[data-testid="tag-filter-bar"] [data-tag]');
   for (const el of nodes) {
-    el.classList.toggle('active', el.dataset.tag === state.activeTagFilter);
+    el.classList.toggle('active', state.activeTagFilters.includes(el.dataset.tag || ''));
+  }
+}
+
+function syncTagSuggestionClasses(): void {
+  if (typeof document === 'undefined') return;
+  const nodes = document.querySelectorAll<HTMLElement>('[data-testid="tag-typeahead-menu"] [data-suggestion-idx]');
+  for (const el of nodes) {
+    el.classList.toggle('active', Number(el.dataset.suggestionIdx) === state.tagTypeaheadIndex);
   }
 }
 
 state.$on('selectedPath', syncRowSelectionClasses);
 state.$on('focusedIndex', syncRowSelectionClasses);
-state.$on('activeTagFilter', syncTagChipClasses);
+state.$on('activeTagFilters', syncTagChipClasses);
+state.$on('tagTypeaheadIndex', syncTagSuggestionClasses);
 
 function renderEntryRow(entry: TaildriveEntry, idx: number): ArrowTemplate {
   return html`<tr
@@ -193,11 +204,10 @@ function renderEntryRow(entry: TaildriveEntry, idx: number): ArrowTemplate {
       @click="${() => {
         state.focusedIndex = idx;
         state.selectedPath = entry.path;
+        state.activeTabPath = '';
         if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
           if (entry.isDirectory) void navigateTo(entry.path);
-          else openFileTab(entry);
-        } else {
-          state.activeTabPath = '';
+          else state.mobilePane = 'viewer';
         }
       }}"
       @dblclick="${() => {
@@ -302,11 +312,10 @@ function renderGridCard(entry: TaildriveEntry, idx: number): ArrowTemplate {
       @click="${() => {
         state.focusedIndex = idx;
         state.selectedPath = entry.path;
+        state.activeTabPath = '';
         if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
           if (entry.isDirectory) void navigateTo(entry.path);
-          else openFileTab(entry);
-        } else {
-          state.activeTabPath = '';
+          else state.mobilePane = 'viewer';
         }
       }}"
       @dblclick="${() => {
@@ -546,6 +555,23 @@ export const FileTable = () => html`
         </button>
       </div>
 
+      <button
+        type="button"
+        class="tac-btn tac-btn-xs"
+        data-testid="btn-toggle-tag-filter"
+        title="Filter by tag"
+        @click="${() => {
+          state.tagTypeaheadOpen = !state.tagTypeaheadOpen;
+          if (state.tagTypeaheadOpen) {
+            setTimeout(() => {
+              document.getElementById('tac-tag-filter-input')?.focus();
+            }, 0);
+          }
+        }}"
+      >
+        ${svgEl('tag', 12)}
+      </button>
+
       <div class="tac-filter-wrap">
         ${svgEl('search', 12, 'tac-filter-icon')}
         <input
@@ -567,26 +593,96 @@ export const FileTable = () => html`
     <div
       class="tac-tag-bar"
       data-testid="tag-filter-bar"
-      style="${() => (state.allTags.length > 0 ? 'display:flex;' : 'display:none;')}"
+      style="${() => (state.allTags.length > 0 || state.activeTagFilters.length > 0 || state.tagTypeaheadOpen ? 'display:flex;' : 'display:none;')}"
     >
+      <div class="tac-tag-typeahead" data-testid="tag-typeahead-wrap">
+        <input
+          id="tac-tag-filter-input"
+          data-testid="input-tag-filter"
+          class="tac-input tac-tag-typeahead-input"
+          type="text"
+          autocomplete="off"
+          placeholder="Filter by tag..."
+          value="${() => state.tagFilterQuery}"
+          @focus="${() => {
+            state.tagTypeaheadOpen = true;
+            if (state.tagTypeaheadIndex !== 0) state.tagTypeaheadIndex = 0;
+          }}"
+          @blur="${() => {
+            setTimeout(() => {
+              state.tagTypeaheadOpen = false;
+            }, 140);
+          }}"
+          @input="${(e: Event) => {
+            state.tagFilterQuery = (e.target as HTMLInputElement).value;
+            state.tagTypeaheadOpen = true;
+            if (state.tagTypeaheadIndex !== 0) state.tagTypeaheadIndex = 0;
+          }}"
+          @keydown="${(e: Event) => {
+            const ke = e as KeyboardEvent;
+            const suggestions = matchingTagSuggestions();
+            if (ke.key === 'ArrowDown') {
+              if (suggestions.length > 0) {
+                ke.preventDefault();
+                state.tagTypeaheadOpen = true;
+                state.tagTypeaheadIndex = (state.tagTypeaheadIndex + 1) % suggestions.length;
+              }
+            } else if (ke.key === 'ArrowUp') {
+              if (suggestions.length > 0) {
+                ke.preventDefault();
+                state.tagTypeaheadOpen = true;
+                state.tagTypeaheadIndex = (state.tagTypeaheadIndex - 1 + suggestions.length) % suggestions.length;
+              }
+            } else if (ke.key === 'Enter' || ke.key === 'Tab') {
+              if (state.tagTypeaheadOpen && suggestions.length > 0) {
+                ke.preventDefault();
+                const pick = suggestions[Math.min(state.tagTypeaheadIndex, suggestions.length - 1)];
+                if (pick) toggleActiveTagFilter(pick.tag);
+              }
+            } else if (ke.key === 'Escape') {
+              state.tagTypeaheadOpen = false;
+            } else if (ke.key === 'Backspace' && !state.tagFilterQuery && state.activeTagFilters.length > 0) {
+              toggleActiveTagFilter(state.activeTagFilters[state.activeTagFilters.length - 1]);
+            }
+          }}"
+        />
+        <div
+          class="tac-tag-suggestions"
+          role="listbox"
+          data-testid="tag-typeahead-menu"
+          style="${() => (state.tagTypeaheadOpen && state.allTags.length > 0 ? 'display:flex;' : 'display:none;')}"
+        >
+          ${() => {
+            const suggestions = matchingTagSuggestions();
+            if (suggestions.length === 0) {
+              return [html`<div class="tac-tag-suggestion-empty">No matching tags</div>`.key('__no_tag_match__')];
+            }
+            return suggestions.map((t, idx) =>
+              html`<button type="button" role="option" class="${`tac-tag-suggestion ${idx === state.tagTypeaheadIndex ? 'active' : ''}`}" data-suggestion-idx="${String(idx)}" data-testid="${`tag-suggestion-${t.tag}`}" @mousedown="${(e: Event) => {
+                e.preventDefault();
+                toggleActiveTagFilter(t.tag);
+              }}"><span>#${t.tag}</span><span class="tac-tag-count">${t.count}</span></button>`.key(`sug:${t.tag}`),
+            );
+          }}
+        </div>
+      </div>
+
       ${() =>
         state.allTags.map((t) =>
           html`<button
               type="button"
-              class="${`tac-tag-chip ${state.activeTagFilter === t.tag ? 'active' : ''}`}"
+              class="${`tac-tag-chip ${state.activeTagFilters.includes(t.tag) ? 'active' : ''}`}"
               data-tag="${t.tag}"
               data-testid="${`tag-chip-${t.tag}`}"
-              @click="${() => setActiveTagFilter(t.tag)}"
-            >
-              #${t.tag} <span class="tac-tag-count">${t.count}</span>
-            </button>`.key(t.tag),
+              @click="${() => toggleActiveTagFilter(t.tag)}"
+            >#${t.tag} <span class="tac-tag-count">${t.count}</span></button>`.key(t.tag),
         )}
       <button
         type="button"
         class="tac-tag-chip clear"
         data-testid="btn-clear-tag-filter"
-        style="${() => (state.activeTagFilter ? 'display:inline-flex;' : 'display:none;')}"
-        @click="${() => setActiveTagFilter('')}"
+        style="${() => (state.activeTagFilters.length > 0 ? 'display:inline-flex;' : 'display:none;')}"
+        @click="${() => clearActiveTagFilters()}"
       >Clear ×</button>
     </div>
 
@@ -664,10 +760,10 @@ export const FileTable = () => html`
                     @click="${() => {
                       state.focusedIndex = idx;
                       state.selectedPath = res.path;
+                      state.activeTabPath = '';
                       if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
-                        openResult();
-                      } else {
-                        state.activeTabPath = '';
+                        if (res.isDirectory) void navigateTo(res.path);
+                        else state.mobilePane = 'viewer';
                       }
                     }}"
                     @dblclick="${openResult}"
@@ -681,7 +777,7 @@ export const FileTable = () => html`
                       <div class="tac-fts-name-col">
                         <span class="tac-truncate">${res.name}</span>
                         <span class="tac-fts-sub tac-mono tac-truncate">
-                          ${res.inCurrentFolder ? 'In this folder' : res.parent}${res.tags.length ? ` · ${res.tags.map((tg) => `#${tg}`).join(' ')}` : ''}
+                          ${res.inCurrentFolder ? 'In this folder' : res.parent}${res.tags.length ? ` · ${res.tags.map((tg) => `#${tg}`).join(' ')}` : ''}${res.description ? ` · ${res.description}` : ''}
                         </span>
                       </div>
                     </td>
@@ -820,10 +916,10 @@ export const FileTable = () => html`
                   @click="${() => {
                     state.focusedIndex = idx;
                     state.selectedPath = res.path;
+                    state.activeTabPath = '';
                     if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
-                      void openDeepLink(res.path);
-                    } else {
-                      state.activeTabPath = '';
+                      if (res.isDirectory) void navigateTo(res.path);
+                      else state.mobilePane = 'viewer';
                     }
                   }}"
                   @dblclick="${() => void openDeepLink(res.path)}"

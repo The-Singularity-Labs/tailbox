@@ -26,7 +26,7 @@ export const TelemetryBar = () => html`
       title="Return home"
       @click="${() => void goHome()}"
     >
-      <img class="tac-brand-mark" src="${`${import.meta.env.BASE_URL}icons/tailbox.svg`}" alt="Tailbox" />
+      <img class="tac-brand-mark" src="${`${import.meta.env.BASE_URL}icons/tailbox.svg?v=2`}" alt="Tailbox" />
       <span>Tailbox</span>
       <wa-badge
         variant="neutral"

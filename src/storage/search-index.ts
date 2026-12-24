@@ -7,6 +7,7 @@ export interface IndexStats {
   totalContentBytes: number;
   tagCount: number;
   taggedItemCount: number;
+  describedItemCount: number;
   byteLength: number;
   lastIndexedAt: number;
 }
@@ -21,6 +22,7 @@ export interface SearchHit {
   lastModified: string;
   isDir: boolean;
   tags: string[];
+  description: string;
 }
 
 export interface TagSummary {
@@ -193,16 +195,50 @@ function ensureSchema(db: any): void {
       PRIMARY KEY (path, tag)
     );
     CREATE INDEX IF NOT EXISTS idx_tags_tag ON tags(tag);
-    CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-      path UNINDEXED,
-      name,
-      parent,
-      ext,
-      mime,
-      tags,
-      tokenize='unicode61 remove_diacritics 2'
+    CREATE TABLE IF NOT EXISTS descriptions (
+      path TEXT PRIMARY KEY,
+      description TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL DEFAULT 0
     );
   `);
+
+  const ftsSql = String(
+    db.selectValue("SELECT sql FROM sqlite_master WHERE type='table' AND name='files_fts'") ?? '',
+  );
+  if (!ftsSql || !/\bdescription\b/i.test(ftsSql)) {
+    db.exec(`
+      DROP TABLE IF EXISTS files_fts;
+      CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
+        path UNINDEXED,
+        name,
+        parent,
+        ext,
+        mime,
+        tags,
+        description,
+        tokenize='unicode61 remove_diacritics 2'
+      );
+    `);
+    if (ftsSql) {
+      const rows = db.exec({
+        sql: `SELECT path FROM files
+              UNION SELECT path FROM tags
+              UNION SELECT path FROM descriptions`,
+        returnValue: 'resultRows',
+        rowMode: 'array',
+      }) as unknown[][];
+      db.exec('BEGIN');
+      try {
+        for (const r of rows) {
+          rebuildFtsRowSync(db, String(r[0]));
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+  }
 }
 
 function loadSavedMeta(): void {
@@ -277,6 +313,8 @@ function computeStatsSync(db: any, byteLength = 0): IndexStats {
     Number(db.selectValue('SELECT COUNT(*) FROM tags') ?? 0) || 0;
   const taggedItemCount =
     Number(db.selectValue('SELECT COUNT(DISTINCT path) FROM tags') ?? 0) || 0;
+  const describedItemCount =
+    Number(db.selectValue("SELECT COUNT(*) FROM descriptions WHERE TRIM(description) != ''") ?? 0) || 0;
   return {
     fileCount,
     folderCount,
@@ -284,6 +322,7 @@ function computeStatsSync(db: any, byteLength = 0): IndexStats {
     totalContentBytes,
     tagCount,
     taggedItemCount,
+    describedItemCount,
     byteLength,
     lastIndexedAt,
   };
@@ -343,6 +382,10 @@ function getTagsJoinedSync(db: any, path: string): string {
   return rows.map((r) => String(r[0] ?? '')).filter(Boolean).join(' ');
 }
 
+function getDescriptionSync(db: any, path: string): string {
+  return String(db.selectValue('SELECT description FROM descriptions WHERE path = ?', [path]) ?? '');
+}
+
 function rebuildFtsRowSync(db: any, path: string): void {
   db.exec({ sql: 'DELETE FROM files_fts WHERE path = ?', bind: [path] });
   const rows = db.exec({
@@ -352,18 +395,19 @@ function rebuildFtsRowSync(db: any, path: string): void {
     rowMode: 'object',
   }) as Array<{ path: string; name: string; parent: string; ext: string; mime: string }>;
   const tagsJoined = getTagsJoinedSync(db, path);
+  const desc = getDescriptionSync(db, path);
   if (rows.length > 0) {
     const r = rows[0];
     db.exec({
-      sql: 'INSERT INTO files_fts (path, name, parent, ext, mime, tags) VALUES (?, ?, ?, ?, ?, ?)',
-      bind: [r.path, r.name, r.parent, r.ext, r.mime, tagsJoined],
+      sql: 'INSERT INTO files_fts (path, name, parent, ext, mime, tags, description) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      bind: [r.path, r.name, r.parent, r.ext, r.mime, tagsJoined, desc],
     });
-  } else if (tagsJoined) {
+  } else if (tagsJoined || desc) {
     const name = path.split('/').filter(Boolean).pop() || path;
     const isDir = path.endsWith('/');
     db.exec({
-      sql: 'INSERT INTO files_fts (path, name, parent, ext, mime, tags) VALUES (?, ?, ?, ?, ?, ?)',
-      bind: [path, name, parentFromPath(path), extFromName(name, isDir), '', tagsJoined],
+      sql: 'INSERT INTO files_fts (path, name, parent, ext, mime, tags, description) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      bind: [path, name, parentFromPath(path), extFromName(name, isDir), '', tagsJoined, desc],
     });
   }
 }
@@ -393,15 +437,14 @@ export async function exportDbBytes(): Promise<Uint8Array> {
 }
 
 export async function importDbBytes(bytes: Uint8Array): Promise<IndexStats> {
-  const sqlite3 = await loadSqlite3();
-  if (dbInstance) {
-    try {
-      dbInstance.close();
-    } catch {
-      // ignore
-    }
-    dbInstance = null;
+  if (bytes.byteLength < 16) {
+    throw new Error('Invalid search index file.');
   }
+  const header = new TextDecoder('ascii').decode(bytes.subarray(0, 16));
+  if (header !== 'SQLite format 3\0') {
+    throw new Error('Invalid search index file.');
+  }
+  const sqlite3 = await loadSqlite3();
   const db = new sqlite3.oo1.DB(':memory:', 'c');
   const p = sqlite3.wasm.allocFromTypedArray(bytes);
   const flags =
@@ -416,11 +459,25 @@ export async function importDbBytes(bytes: Uint8Array): Promise<IndexStats> {
   );
   if (rc !== 0) {
     db.close();
-    throw new Error(`sqlite3_deserialize failed (rc=${rc})`);
+    throw new Error('Invalid search index file.');
   }
-  ensureSchema(db);
+  try {
+    ensureSchema(db);
+  } catch {
+    db.close();
+    throw new Error('Invalid search index file.');
+  }
+  if (dbInstance) {
+    try {
+      dbInstance.close();
+    } catch {
+      // ignore
+    }
+    dbInstance = null;
+  }
+  lastIndexedAt = Number(db.selectValue('SELECT COALESCE(MAX(indexed_at), 0) FROM files') ?? 0) || Date.now();
   dbInstance = db;
-  return computeStatsSync(db, bytes.byteLength);
+  return persistDb(db);
 }
 
 export async function upsertEntries(entries: TaildriveEntry[], opts?: { persist?: boolean }): Promise<IndexStats> {
@@ -468,6 +525,7 @@ export async function removeIndexedPath(path: string): Promise<IndexStats> {
   try {
     db.exec({ sql: 'DELETE FROM files WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
     db.exec({ sql: 'DELETE FROM tags WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
+    db.exec({ sql: 'DELETE FROM descriptions WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
     db.exec({ sql: 'DELETE FROM files_fts WHERE path = ? OR path LIKE ?', bind: [path, likePrefix] });
     db.exec('COMMIT');
   } catch (err) {
@@ -507,6 +565,77 @@ export async function getAllTagEntries(): Promise<Array<{ path: string; tag: str
     rowMode: 'object',
   }) as Array<{ path: string; tag: string }>;
   return rows.map((r) => ({ path: String(r.path), tag: String(r.tag) }));
+}
+
+export async function getDescriptionForPath(path: string): Promise<string> {
+  if (!path) return '';
+  const db = await getDb();
+  return getDescriptionSync(db, path);
+}
+
+export async function getAllDescriptions(): Promise<Array<{ path: string; description: string }>> {
+  const db = await getDb();
+  const rows = db.exec({
+    sql: "SELECT path, description FROM descriptions WHERE TRIM(description) != '' ORDER BY path ASC",
+    returnValue: 'resultRows',
+    rowMode: 'object',
+  }) as Array<{ path: string; description: string }>;
+  return rows.map((r) => ({ path: String(r.path), description: String(r.description) }));
+}
+
+export async function setDescription(
+  path: string,
+  rawDescription: string,
+  entryMeta?: Partial<TaildriveEntry>,
+): Promise<{ description: string; stats: IndexStats }> {
+  const description = rawDescription.trim();
+  if (!path) {
+    const db = await getDb();
+    return { description: '', stats: computeStatsSync(db, 0) };
+  }
+  const db = await getDb();
+  const now = Date.now();
+  db.exec('BEGIN');
+  try {
+    if (description && entryMeta?.name) {
+      const existing = Number(db.selectValue('SELECT COUNT(*) FROM files WHERE path = ?', [path]) ?? 0);
+      if (existing === 0) {
+        const isDir = Boolean(entryMeta.isDirectory ?? path.endsWith('/'));
+        db.exec({
+          sql: `INSERT OR IGNORE INTO files (path, name, parent, ext, mime, size, last_modified, is_dir, indexed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          bind: [
+            path,
+            entryMeta.name,
+            parentFromPath(path),
+            extFromName(entryMeta.name, isDir),
+            entryMeta.contentType || '',
+            isDir ? 0 : Math.max(0, Number(entryMeta.size) || 0),
+            entryMeta.lastModified || '',
+            isDir ? 1 : 0,
+            now,
+          ],
+        });
+      }
+    }
+    if (description) {
+      db.exec({
+        sql: `INSERT INTO descriptions (path, description, updated_at)
+              VALUES (?, ?, ?)
+              ON CONFLICT(path) DO UPDATE SET description=excluded.description, updated_at=excluded.updated_at`,
+        bind: [path, description, now],
+      });
+    } else {
+      db.exec({ sql: 'DELETE FROM descriptions WHERE path = ?', bind: [path] });
+    }
+    rebuildFtsRowSync(db, path);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  const stats = await persistDb(db);
+  return { description, stats };
 }
 
 export async function addTag(
@@ -598,15 +727,16 @@ export interface ParsedSearchQuery {
   ftsMatch: string;
 }
 
-export function parseSearchQuery(rawQuery: string, activeTag = ''): ParsedSearchQuery {
+export function parseSearchQuery(rawQuery: string, activeTag: string | string[] = ''): ParsedSearchQuery {
   const tags: string[] = [];
   const exts: string[] = [];
   const freeTokens: string[] = [];
   const freeTerms: string[] = [];
 
-  if (activeTag) {
-    const t = normalizeTag(activeTag);
-    if (t) tags.push(t);
+  const activeList = Array.isArray(activeTag) ? activeTag : activeTag ? [activeTag] : [];
+  for (const raw of activeList) {
+    const t = normalizeTag(raw);
+    if (t && !tags.includes(t)) tags.push(t);
   }
 
   for (const token of rawQuery.trim().split(/\s+/).filter(Boolean)) {
@@ -636,11 +766,14 @@ export function parseSearchQuery(rawQuery: string, activeTag = ''): ParsedSearch
 
 export async function searchIndex(
   query: string,
-  opts?: { activeTag?: string; limit?: number },
+  opts?: { activeTag?: string; activeTags?: string[]; limit?: number },
 ): Promise<SearchHit[]> {
   const db = await getDb();
   const limit = Math.max(1, Math.min(500, opts?.limit ?? 120));
-  const parsed = parseSearchQuery(query, opts?.activeTag ?? '');
+  const parsed = parseSearchQuery(
+    query,
+    opts?.activeTags?.length ? opts.activeTags : (opts?.activeTag ?? ''),
+  );
 
   if (!parsed.ftsMatch && parsed.tags.length === 0 && parsed.exts.length === 0) {
     return [];
@@ -655,7 +788,8 @@ export async function searchIndex(
   if (parsed.ftsMatch) {
     baseSql = `
       SELECT f.path, f.name, f.parent, f.ext, f.mime, f.size, f.last_modified, f.is_dir,
-             COALESCE((SELECT GROUP_CONCAT(t.tag, ' ') FROM tags t WHERE t.path = f.path), '') AS tag_str
+             COALESCE((SELECT GROUP_CONCAT(t.tag, ' ') FROM tags t WHERE t.path = f.path), '') AS tag_str,
+             COALESCE((SELECT d.description FROM descriptions d WHERE d.path = f.path), '') AS description
       FROM files_fts
       JOIN files f ON f.path = files_fts.path
     `;
@@ -665,7 +799,8 @@ export async function searchIndex(
   } else {
     baseSql = `
       SELECT f.path, f.name, f.parent, f.ext, f.mime, f.size, f.last_modified, f.is_dir,
-             COALESCE((SELECT GROUP_CONCAT(t.tag, ' ') FROM tags t WHERE t.path = f.path), '') AS tag_str
+             COALESCE((SELECT GROUP_CONCAT(t.tag, ' ') FROM tags t WHERE t.path = f.path), '') AS tag_str,
+             COALESCE((SELECT d.description FROM descriptions d WHERE d.path = f.path), '') AS description
       FROM files f
     `;
     orderSql = 'ORDER BY f.is_dir DESC, f.name COLLATE NOCASE ASC';
@@ -700,6 +835,7 @@ export async function searchIndex(
     last_modified: string;
     is_dir: number;
     tag_str: string;
+    description: string;
   }>;
 
   return rows.map((r) => ({
@@ -715,23 +851,24 @@ export async function searchIndex(
       .split(/\s+/)
       .filter(Boolean)
       .sort(),
+    description: String(r.description || ''),
   }));
 }
 
-export async function clearSearchIndex(keepTags = false): Promise<IndexStats> {
+export async function clearSearchIndex(keepAnnotations = false): Promise<IndexStats> {
   const db = await getDb();
   db.exec('BEGIN');
   try {
     db.exec('DELETE FROM files; DELETE FROM files_fts;');
-    if (!keepTags) {
-      db.exec('DELETE FROM tags;');
+    if (!keepAnnotations) {
+      db.exec('DELETE FROM tags; DELETE FROM descriptions;');
     } else {
-      const tagPaths = db.exec({
-        sql: 'SELECT DISTINCT path FROM tags',
+      const annPaths = db.exec({
+        sql: 'SELECT DISTINCT path FROM tags UNION SELECT path FROM descriptions',
         returnValue: 'resultRows',
         rowMode: 'array',
       }) as unknown[][];
-      for (const r of tagPaths) {
+      for (const r of annPaths) {
         rebuildFtsRowSync(db, String(r[0]));
       }
     }
@@ -741,7 +878,7 @@ export async function clearSearchIndex(keepTags = false): Promise<IndexStats> {
     throw err;
   }
   lastIndexedAt = 0;
-  if (isBrowser() && !keepTags) {
+  if (isBrowser() && !keepAnnotations) {
     await idbDeleteBytes();
     if (typeof localStorage !== 'undefined') {
       try {

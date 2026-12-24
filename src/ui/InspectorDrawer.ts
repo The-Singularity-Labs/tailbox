@@ -6,11 +6,15 @@ import {
   clearLocalSearchIndex,
   copyDirectLink,
   copyShareLink,
+  exportSearchIndexFile,
   formatBytes,
+  getCachedDescriptionForPath,
   getCachedTagsForPath,
   getTransport,
+  importSearchIndexFile,
   rebootTunnel,
   removeTagFromPath,
+  saveDescriptionForPath,
   shareNativeFile,
   state,
 } from '../state/store.ts';
@@ -66,9 +70,7 @@ export const InspectorDrawer = () => html`
             tab?.meta;
           if (!item) {
             return [
-              html`<div style="font-size:13px;color:var(--tac-text-muted);">Select a file or folder to inspect its metadata.</div>`.key(
-                '__no_item__',
-              ),
+              html`<div style="font-size:13px;color:var(--tac-text-muted);">Select a file or folder to inspect its metadata.</div>`.key('__no_item__'),
             ];
           }
           const isDir = 'isDirectory' in item ? item.isDirectory : false;
@@ -98,8 +100,7 @@ export const InspectorDrawer = () => html`
                   writable: false,
                 }).label;
           return [
-            html`
-              <div style="display:flex;flex-direction:column;gap:8px;">
+            html`<div style="display:flex;flex-direction:column;gap:8px;">
                 <div style="font-weight:600;font-size:14px;word-break:break-word;">${item.name}</div>
                 <div class="tac-kv">
                   <span>Type</span><span>${viewerLabel}</span>
@@ -165,6 +166,34 @@ export const InspectorDrawer = () => html`
                         </button>
                       `}
                 </div>
+                <div class="tac-desc-editor" data-testid="inspector-description">
+                  <div class="tac-micro-label">${svgEl('text', 11)} Description</div>
+                  <form
+                    class="tac-desc-form"
+                    @submit="${(e: Event) => {
+                      e.preventDefault();
+                      const ta = (e.currentTarget as HTMLFormElement).querySelector('textarea');
+                      void saveDescriptionForPath(item.path, ta?.value ?? '', {
+                        path: item.path,
+                        name: item.name,
+                        size,
+                        contentType: mime,
+                        lastModified: item.lastModified,
+                        isDirectory: isDir,
+                      });
+                    }}"
+                  >
+                    <textarea
+                      class="tac-input tac-desc-textarea"
+                      rows="3"
+                      data-testid="input-inspector-description"
+                      placeholder="Add a searchable description..."
+                    >${() => getCachedDescriptionForPath(item.path)}</textarea>
+                    <div class="tac-row" style="justify-content:flex-end;">
+                      <button type="submit" class="tac-btn tac-btn-xs" data-testid="btn-inspector-save-description">Save Description</button>
+                    </div>
+                  </form>
+                </div>
                 <div class="tac-tags-editor" data-testid="inspector-tags">
                   <div class="tac-micro-label">${svgEl('tag', 11)} Tags</div>
                   <div class="tac-tags-list">
@@ -173,17 +202,13 @@ export const InspectorDrawer = () => html`
                       return tags.length === 0
                         ? [html`<span class="tac-tag-empty">No tags yet.</span>`.key('__no_tag__')]
                         : tags.map((tg) =>
-                            html`
-                              <button
+                            html`<button
                                 type="button"
                                 class="tac-tag-chip active"
                                 data-testid="${`inspector-tag-${tg}`}"
                                 title="Remove tag"
                                 @click="${() => void removeTagFromPath(item.path, tg)}"
-                              >
-                                #${tg} ×
-                              </button>
-                            `.key(tg),
+                              >#${tg} ×</button>`.key(tg),
                           );
                     }}
                   </div>
@@ -214,8 +239,7 @@ export const InspectorDrawer = () => html`
                     <button type="submit" class="tac-btn tac-btn-xs" data-testid="btn-add-tag">Add</button>
                   </form>
                 </div>
-              </div>
-            `.key(item.path),
+              </div>`.key(item.path),
           ];
         }}
       </div>
@@ -227,10 +251,11 @@ export const InspectorDrawer = () => html`
           <span>Folders</span><span>${() => state.indexFolderCount.toLocaleString()}</span>
           <span>Content size</span><span>${() => (state.indexContentBytes > 0 ? formatBytes(state.indexContentBytes) : '--')}</span>
           <span>Tags</span><span>${() => (state.indexTagCount > 0 ? `${state.indexTagCount} (${state.indexTaggedItemCount})` : '0')}</span>
+          <span>Descriptions</span><span>${() => state.indexDescribedCount.toLocaleString()}</span>
           <span>Index storage</span><span>${() => (state.indexByteLength > 0 ? formatBytes(state.indexByteLength) : '--')}</span>
           <span>Updated</span><span>${() => (state.indexLastUpdated ? formatLocalDate(new Date(state.indexLastUpdated).toISOString()) : 'Never')}</span>
         </div>
-        <div class="tac-row" style="margin-top:6px;">
+        <div class="tac-row" style="margin-top:6px;flex-wrap:wrap;gap:6px;">
           <button
             class="tac-btn tac-btn-xs primary"
             disabled="${() => state.indexing || (!state.quad100Ok && state.mode !== 'mock')}"
@@ -253,6 +278,35 @@ export const InspectorDrawer = () => html`
           >
             <span>Clear Index</span>
           </button>
+          <button
+            class="tac-btn tac-btn-xs"
+            data-testid="btn-inspector-export-index"
+            disabled="${() => state.indexing || (state.indexTotalItems === 0 && state.indexTagCount === 0 && state.indexDescribedCount === 0)}"
+            @click="${() => void exportSearchIndexFile()}"
+          >
+            ${svgEl('download', 12)}
+            <span>Export</span>
+          </button>
+          <label
+            class="tac-btn tac-btn-xs"
+            data-testid="btn-inspector-import-index"
+            style="cursor:pointer;"
+          >
+            ${svgEl('upload', 12)}
+            <span>Import</span>
+            <input
+              type="file"
+              accept=".tbidx,.tailbox-index,.db,.sqlite,.bin"
+              data-testid="input-inspector-import-index"
+              style="display:none;"
+              @change="${(e: Event) => {
+                const input = e.target as HTMLInputElement;
+                const file = input.files?.[0];
+                input.value = '';
+                if (file) void importSearchIndexFile(file);
+              }}"
+            />
+          </label>
         </div>
       </div>
 
