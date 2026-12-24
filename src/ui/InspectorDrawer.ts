@@ -1,11 +1,16 @@
 import { html } from '@arrow-js/core';
 import {
+  addTagToPath,
+  buildFullSearchIndex,
   cancelTransfer,
+  clearLocalSearchIndex,
   copyDirectLink,
   copyShareLink,
   formatBytes,
+  getCachedTagsForPath,
   getTransport,
   rebootTunnel,
+  removeTagFromPath,
   shareNativeFile,
   state,
 } from '../state/store.ts';
@@ -145,10 +150,84 @@ export const InspectorDrawer = () => html`
                         </button>
                       `}
                 </div>
+                <div class="tac-tags-editor" data-testid="inspector-tags">
+                  <div class="tac-micro-label">${svgEl('tag', 11)} Custom Tags (SQLite)</div>
+                  <div class="tac-tags-list">
+                    ${() => {
+                      const tags = getCachedTagsForPath(item.path);
+                      return tags.length === 0
+                        ? [html`<span class="tac-tag-empty">No tags yet.</span>`.key('__no_tag__')]
+                        : tags.map((tg) =>
+                            html`
+                              <button
+                                type="button"
+                                class="tac-tag-chip active"
+                                data-testid="${`inspector-tag-${tg}`}"
+                                title="Remove tag"
+                                @click="${() => void removeTagFromPath(item.path, tg)}"
+                              >
+                                #${tg} ×
+                              </button>
+                            `.key(tg),
+                          );
+                    }}
+                  </div>
+                  <form
+                    class="tac-tag-form"
+                    @submit="${(e: Event) => {
+                      e.preventDefault();
+                      void addTagToPath(item.path, state.tagInputValue, {
+                        path: item.path,
+                        name: item.name,
+                        size,
+                        contentType: mime,
+                        lastModified: item.lastModified,
+                        isDirectory: isDir,
+                      });
+                    }}"
+                  >
+                    <input
+                      type="text"
+                      class="tac-input tac-tag-input"
+                      data-testid="input-add-tag"
+                      placeholder="Add tag..."
+                      value="${() => state.tagInputValue}"
+                      @input="${(e: Event) => {
+                        state.tagInputValue = (e.target as HTMLInputElement).value;
+                      }}"
+                    />
+                    <button type="submit" class="tac-btn tac-btn-xs" data-testid="btn-add-tag">Add</button>
+                  </form>
+                </div>
               </div>
             `.key(item.path),
           ];
         }}
+      </div>
+
+      <div class="tac-card">
+        <div class="tac-micro-label">Local SQLite FTS5 Search Index</div>
+        <div class="tac-kv tac-mono">
+          <span>files</span><span>${() => state.indexFileCount}</span>
+          <span>tags</span><span>${() => state.indexTagCount}</span>
+          <span>updated</span><span>${() => (state.indexLastUpdated ? formatLocalDate(new Date(state.indexLastUpdated).toISOString()) : '--')}</span>
+        </div>
+        <div class="tac-row" style="margin-top:6px;">
+          <button
+            class="tac-btn tac-btn-xs primary"
+            disabled="${() => state.indexing || (!state.quad100Ok && state.mode !== 'mock')}"
+            @click="${() => void buildFullSearchIndex('/')}"
+          >
+            ${svgEl('database', 13)}
+            <span>${() => (state.indexing ? 'Indexing...' : 'Rebuild Index')}</span>
+          </button>
+          <button
+            class="tac-btn tac-btn-xs danger"
+            @click="${() => void clearLocalSearchIndex(true)}"
+          >
+            <span>Clear Index</span>
+          </button>
+        </div>
       </div>
 
       <div class="tac-card">

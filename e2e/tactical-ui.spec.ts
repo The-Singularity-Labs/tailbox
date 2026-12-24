@@ -288,3 +288,94 @@ test('Home button, browser Back history, ?open= deep link, and native Share File
   await page.goBack();
   await expect(page.getByTestId('entry-table')).toContainText('notes.md');
 });
+
+test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero phantom scroll, and SQLite FTS5 index/tags', async ({ page }) => {
+  const externalRequests: string[] = [];
+  page.on('request', (req) => {
+    const u = req.url();
+    if (/^https?:\/\//i.test(u) && !u.startsWith('http://127.0.0.1:4173')) {
+      externalRequests.push(u);
+    }
+  });
+
+  // 1. Razr-like viewport (412x915): single-item root folder has zero outer scroll & zero horizontal table scroll
+  await page.setViewportSize({ width: 412, height: 915 });
+  await page.goto('/?mock=1');
+  await expect(page.getByTestId('entry-table')).toContainText('taildrive.test');
+  const metrics = await page.evaluate(() => {
+    const tableWrap = document.querySelector('.tac-table-scroll') as HTMLElement | null;
+    return {
+      docScrollH: document.documentElement.scrollHeight,
+      docClientH: document.documentElement.clientHeight,
+      docScrollW: document.documentElement.scrollWidth,
+      docClientW: document.documentElement.clientWidth,
+      wrapScrollW: tableWrap?.scrollWidth ?? 0,
+      wrapClientW: tableWrap?.clientWidth ?? 0,
+      wrapScrollH: tableWrap?.scrollHeight ?? 0,
+      wrapClientH: tableWrap?.clientHeight ?? 0,
+    };
+  });
+  expect(metrics.docScrollH).toBeLessThanOrEqual(metrics.docClientH);
+  expect(metrics.docScrollW).toBeLessThanOrEqual(metrics.docClientW);
+  expect(metrics.wrapScrollW).toBeLessThanOrEqual(metrics.wrapClientW);
+  expect(metrics.wrapScrollH).toBeLessThanOrEqual(metrics.wrapClientH);
+
+  // 2. Build SQLite FTS5 index via PROPFIND crawler
+  await page.getByTestId('btn-build-index').click();
+  await expect(page.getByTestId('banner-ok')).toContainText('SQLite FTS5 index ready', { timeout: 15_000 });
+  await expect(page.getByTestId('btn-build-index')).toContainText(/Index \(\d+\)/);
+
+  // 3. Navigate to notes.md, verify separate viewer Share File & Copy Link buttons, add custom tag in SQLite
+  await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/notes.md');
+  await expect(page.getByTestId('btn-viewer-share-file')).toBeVisible();
+  await expect(page.getByTestId('btn-copy-file-link')).toBeVisible();
+
+  await page.getByTestId('btn-open-inspector').click();
+  await expect(page.getByTestId('drawer-inspector')).toHaveClass(/open/);
+  await page.getByTestId('input-add-tag').fill('family');
+  await page.getByTestId('btn-add-tag').click();
+  await expect(page.getByTestId('inspector-tag-family')).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press('Escape');
+
+  // Switch to Files pane on mobile and filter by tag chip & FTS search across folders
+  await page.getByTestId('mobile-tab-files').click();
+  await expect(page.getByTestId('tag-filter-bar')).toBeVisible();
+  await page.getByTestId('tag-chip-family').click();
+  await expect(page.getByTestId('fts-row-notes.md')).toBeVisible();
+  await page.getByTestId('btn-clear-tag-filter').click();
+
+  const ftsBtn = page.getByTestId('btn-toggle-global-search');
+  if ((await ftsBtn.getAttribute('aria-pressed')) !== 'true') {
+    await ftsBtn.click();
+  }
+  await page.getByTestId('input-filter').fill('policy');
+  await expect(page.getByTestId('fts-row-policy.json')).toBeVisible({ timeout: 10_000 });
+
+  // 4. Open EPUB, test Full Screen + Exit Full Screen, and tap-right page navigation
+  await page.goto('/?mock=1#/taildrive.test/nas-01/mediarw/story.epub');
+  await expect(page.getByTestId('epub-status')).not.toContainText('Loading book...', { timeout: 10_000 });
+  await expect(page.getByTestId('epub-host').locator('iframe')).toBeVisible({ timeout: 10_000 });
+  await page.getByTestId('epub-fullscreen').click();
+  await expect(page.locator('.tac-epub-fullscreen')).toBeVisible();
+  await expect(page.getByTestId('epub-exit-fullscreen')).toBeVisible();
+
+  // Tap right edge inside visible EPUB reader viewport to turn page
+  await page.waitForTimeout(300);
+  const hostBox = await page.getByTestId('epub-host').boundingBox();
+  expect(hostBox).toBeTruthy();
+  if (hostBox) {
+    expect(hostBox.height).toBeGreaterThanOrEqual(850);
+    await page.mouse.click(hostBox.x + hostBox.width * 0.88, hostBox.y + hostBox.height * 0.5);
+    await page.waitForTimeout(400);
+    const savedCfi = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.startsWith('tailbox_epub_pos_v1:') && k.includes('story.epub'));
+      return key ? JSON.parse(localStorage.getItem(key) || '{}').cfi : '';
+    });
+    expect(savedCfi).toBeTruthy();
+  }
+
+  await page.getByTestId('epub-exit-fullscreen').click();
+  await expect(page.locator('.tac-epub-fullscreen')).toHaveCount(0);
+
+  expect(externalRequests).toEqual([]);
+});

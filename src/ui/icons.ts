@@ -41,6 +41,8 @@ import {
   Play,
   Eye,
   Share2,
+  Database,
+  Tag,
   type IconNode,
 } from 'lucide';
 
@@ -98,6 +100,8 @@ export const iconNodes = {
   play: Play,
   eye: Eye,
   share: Share2,
+  database: Database,
+  tag: Tag,
 } as const;
 
 export type IconName = keyof typeof iconNodes;

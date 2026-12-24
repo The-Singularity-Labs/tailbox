@@ -26,6 +26,7 @@
     "@awesome.me/webawesome": "^3.0.0",
     "@ffmpeg/core": "^0.13.0",
     "@ffmpeg/ffmpeg": "^0.13.0",
+    "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
     "docx-preview": "^0.4.1",
     "dompurify": "^3.5.2",
     "epubjs": "^0.3.93",

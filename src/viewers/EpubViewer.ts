@@ -1,5 +1,6 @@
 import { loadReadingProgress, saveReadingProgress } from '../storage/vault.ts';
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
+import { createWipeoutLoader } from '../ui/WipeoutSvg.ts';
 
 function formatMb(bytes: number): string {
   if (!bytes || bytes <= 0) return '';
@@ -37,6 +38,9 @@ export const EpubViewerPlugin: FileViewerPlugin = {
     let book: any = null;
     let rendition: any = null;
     let fontPct = 105;
+    let isFullscreen = false;
+    let usedNativeFullscreen = false;
+    let fsHudVisible = true;
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     let lastW = 0;
     let lastH = 0;
@@ -61,7 +65,7 @@ export const EpubViewerPlugin: FileViewerPlugin = {
 
     const tocSelect = document.createElement('select');
     tocSelect.className = 'tac-select tac-select-compact';
-    tocSelect.style.maxWidth = '180px';
+    tocSelect.style.maxWidth = '150px';
     const tocPlaceholder = document.createElement('option');
     tocPlaceholder.value = '';
     tocPlaceholder.textContent = 'Chapters...';
@@ -74,22 +78,125 @@ export const EpubViewerPlugin: FileViewerPlugin = {
     fontUp.className = 'tac-btn tac-btn-xs';
     fontUp.textContent = 'A+';
 
+    const fsBtn = document.createElement('button');
+    fsBtn.className = 'tac-btn tac-btn-xs primary';
+    fsBtn.textContent = 'Full Screen';
+    fsBtn.setAttribute('data-testid', 'epub-fullscreen');
+
     const status = document.createElement('span');
     status.className = 'tac-micro-label';
     status.setAttribute('data-testid', 'epub-status');
     status.textContent = 'Loading book...';
 
-    bar.append(prevBtn, nextBtn, tocSelect, fontDown, fontUp, status);
+    bar.append(prevBtn, nextBtn, tocSelect, fontDown, fontUp, fsBtn, status);
+
+    // Floating fullscreen HUD (toggled by tapping center of page on mobile)
+    const fsHud = document.createElement('div');
+    fsHud.className = 'tac-epub-fs-hud';
+    fsHud.style.display = 'none';
+
+    const fsPrev = document.createElement('button');
+    fsPrev.className = 'tac-btn tac-btn-xs';
+    fsPrev.textContent = '←';
+    fsPrev.title = 'Previous page';
+
+    const fsStatus = document.createElement('span');
+    fsStatus.className = 'tac-micro-label tac-mono';
+    fsStatus.textContent = 'Tap edges to turn page';
+
+    const fsNext = document.createElement('button');
+    fsNext.className = 'tac-btn tac-btn-xs';
+    fsNext.textContent = '→';
+    fsNext.title = 'Next page';
+
+    const fsExit = document.createElement('button');
+    fsExit.className = 'tac-btn tac-btn-xs primary';
+    fsExit.textContent = 'Exit';
+    fsExit.setAttribute('data-testid', 'epub-exit-fullscreen');
+
+    fsHud.append(fsPrev, fsStatus, fsNext, fsExit);
 
     const readerWrap = document.createElement('div');
     readerWrap.className = 'tac-epub-wrap';
+
+    const loaderEl = createWipeoutLoader('LOADING EBOOK', meta.name);
     const readerHost = document.createElement('div');
     readerHost.className = 'tac-epub-host';
     readerHost.setAttribute('data-testid', 'epub-host');
-    readerWrap.append(readerHost);
+    readerWrap.append(loaderEl, readerHost);
 
-    root.append(bar, readerWrap);
+    root.append(bar, fsHud, readerWrap);
     container.replaceChildren(root);
+
+    const setStatusText = (txt: string) => {
+      status.textContent = txt;
+      fsStatus.textContent = txt;
+    };
+
+    const forceResizeRendition = () => {
+      if (disposed || !rendition) return;
+      requestAnimationFrame(() => {
+        if (disposed || !rendition) return;
+        const rect = readerHost.getBoundingClientRect();
+        const w = Math.round(rect.width);
+        const h = Math.round(rect.height);
+        if (w >= 40 && h >= 40) {
+          lastW = w;
+          lastH = h;
+          try {
+            rendition.resize?.(w, h);
+          } catch {
+            // ignore
+          }
+        }
+      });
+    };
+
+    const syncHud = () => {
+      fsHud.style.display = isFullscreen && fsHudVisible ? 'flex' : 'none';
+    };
+
+    const applyFullscreenState = (next: boolean) => {
+      isFullscreen = next;
+      fsHudVisible = true;
+      root.classList.toggle('tac-epub-fullscreen', next);
+      bar.style.display = next ? 'none' : 'flex';
+      syncHud();
+      forceResizeRendition();
+      setTimeout(forceResizeRendition, 180);
+    };
+
+    const enterFullscreen = async () => {
+      applyFullscreenState(true);
+      usedNativeFullscreen = false;
+      try {
+        if (typeof root.requestFullscreen === 'function') {
+          await root.requestFullscreen();
+          usedNativeFullscreen = true;
+        }
+      } catch {
+        // CSS full-viewport fallback (.tac-epub-fullscreen) remains active on iOS/mobile
+      }
+    };
+
+    const exitFullscreen = async () => {
+      applyFullscreenState(false);
+      usedNativeFullscreen = false;
+      try {
+        if (document.fullscreenElement === root && typeof document.exitFullscreen === 'function') {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement && isFullscreen && usedNativeFullscreen) {
+        usedNativeFullscreen = false;
+        applyFullscreenState(false);
+      }
+    };
 
     const applyFont = () => {
       try {
@@ -101,6 +208,10 @@ export const EpubViewerPlugin: FileViewerPlugin = {
 
     prevBtn.onclick = () => void rendition?.prev?.();
     nextBtn.onclick = () => void rendition?.next?.();
+    fsPrev.onclick = () => void rendition?.prev?.();
+    fsNext.onclick = () => void rendition?.next?.();
+    fsBtn.onclick = () => void enterFullscreen();
+    fsExit.onclick = () => void exitFullscreen();
     fontDown.onclick = () => {
       fontPct = Math.max(85, fontPct - 10);
       applyFont();
@@ -114,17 +225,23 @@ export const EpubViewerPlugin: FileViewerPlugin = {
     };
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen) {
+        e.stopPropagation();
+        void exitFullscreen();
+        return;
+      }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'ArrowLeft') void rendition?.prev?.();
       if (e.key === 'ArrowRight') void rendition?.next?.();
     };
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
 
     void (async () => {
       try {
         const sizeLabel = formatMb(meta.size);
-        status.textContent = sizeLabel ? `Downloading (${sizeLabel})...` : 'Downloading book...';
+        setStatusText(sizeLabel ? `Downloading (${sizeLabel})...` : 'Downloading book...');
         const [{ default: ePub }, arrayBuf] = await Promise.all([
           import('epubjs'),
           (async (): Promise<ArrayBuffer> => {
@@ -160,19 +277,19 @@ export const EpubViewerPlugin: FileViewerPlugin = {
           );
         }
 
-        status.textContent = 'Unpacking EPUB...';
-        // Instantiate without args so open() / ready errors surface directly instead of failing silently
+        setStatusText('Unpacking EPUB...');
         book = (ePub as any)();
         book.on?.('openFailed', (err: unknown) => {
           if (!disposed) {
-            status.textContent = `EPUB error: ${err instanceof Error ? err.message : String(err)}`;
+            setStatusText(`EPUB error: ${err instanceof Error ? err.message : String(err)}`);
           }
         });
         await book.open(arrayBuf, 'binary');
         await withTimeout(book.ready, 15_000, 'Timed out unpacking EPUB archive.');
         if (disposed) return;
 
-        status.textContent = 'Rendering...';
+        loaderEl.remove();
+        setStatusText('Rendering...');
         rendition = book.renderTo(readerHost, {
           width: '100%',
           height: '100%',
@@ -183,7 +300,7 @@ export const EpubViewerPlugin: FileViewerPlugin = {
         });
         rendition.on?.('displayError', (err: unknown) => {
           if (!disposed) {
-            status.textContent = `EPUB render error: ${err instanceof Error ? err.message : String(err)}`;
+            setStatusText(`EPUB render error: ${err instanceof Error ? err.message : String(err)}`);
           }
         });
 
@@ -192,17 +309,18 @@ export const EpubViewerPlugin: FileViewerPlugin = {
           const isDark = document.documentElement.classList.contains('wa-dark');
           rendition.themes.default({
             body: {
-              background: `${isDark ? '#191816' : '#faf9f5'} !important`,
-              color: `${isDark ? '#eae6df' : '#1f1e1d'} !important`,
+              background: `${isDark ? '#0c0e12' : '#f4f6f8'} !important`,
+              color: `${isDark ? '#f2f4f8' : '#0d0e12'} !important`,
               'font-family': "Georgia, 'Iowan Old Style', serif !important",
               'line-height': '1.6 !important',
+              '-webkit-tap-highlight-color': 'transparent',
             },
             'img, svg': {
               'max-width': '100% !important',
               'max-height': 'calc(100vh - 48px) !important',
               'object-fit': 'contain !important',
             },
-            a: { color: `${isDark ? '#e4896b' : '#b55332'} !important` },
+            a: { color: `${isDark ? '#68b5ca' : '#e50914'} !important` },
           });
         };
         applyBookPalette();
@@ -213,22 +331,82 @@ export const EpubViewerPlugin: FileViewerPlugin = {
             attributeFilter: ['class'],
           });
         }
+
+        // Inject mobile tap-to-navigate (left/right edges) + center HUD toggle + swipe gestures inside epub iframe
         rendition.hooks?.content?.register?.((contents: any) => {
           try {
             const doc = contents?.document as Document | undefined;
             const win = contents?.window as Window | undefined;
             if (!doc || !win) return;
+
             const vh = win.innerHeight || 0;
-            if (vh <= 0) return;
-            for (const el of doc.querySelectorAll<HTMLElement>('div, section, figure')) {
-              if ((el.textContent?.trim().length ?? 0) >= 200) continue;
-              const isHeightClass = el.matches('.height_');
-              const rectH = parseFloat(win.getComputedStyle(el).height) || 0;
-              if (isHeightClass || rectH >= vh * 0.9) {
-                el.style.setProperty('height', 'auto', 'important');
-                el.style.setProperty('max-height', 'calc(100vh - 48px)', 'important');
+            if (vh > 0) {
+              for (const el of doc.querySelectorAll<HTMLElement>('div, section, figure')) {
+                if ((el.textContent?.trim().length ?? 0) >= 200) continue;
+                const isHeightClass = el.matches('.height_');
+                const rectH = parseFloat(win.getComputedStyle(el).height) || 0;
+                if (isHeightClass || rectH >= vh * 0.9) {
+                  el.style.setProperty('height', 'auto', 'important');
+                  el.style.setProperty('max-height', 'calc(100vh - 48px)', 'important');
+                }
               }
             }
+
+            let touchStartX = 0;
+            let touchStartY = 0;
+            let touchStartT = 0;
+            let suppressClickUntil = 0;
+
+            doc.addEventListener(
+              'touchstart',
+              (ev: TouchEvent) => {
+                if (ev.touches.length !== 1) return;
+                touchStartX = ev.touches[0].clientX;
+                touchStartY = ev.touches[0].clientY;
+                touchStartT = Date.now();
+              },
+              { passive: true },
+            );
+
+            doc.addEventListener(
+              'touchend',
+              (ev: TouchEvent) => {
+                if (ev.changedTouches.length !== 1) return;
+                const dx = ev.changedTouches[0].clientX - touchStartX;
+                const dy = ev.changedTouches[0].clientY - touchStartY;
+                const dt = Date.now() - touchStartT;
+                if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2 && dt < 600) {
+                  suppressClickUntil = Date.now() + 350;
+                  if (dx < 0) void rendition?.next?.();
+                  else void rendition?.prev?.();
+                }
+              },
+              { passive: true },
+            );
+
+            doc.addEventListener('click', (ev: MouseEvent) => {
+              if (Date.now() < suppressClickUntil) return;
+              const target = ev.target as HTMLElement | null;
+              if (target?.closest('a, button, input, select, textarea, audio, video')) return;
+              const sel = win.getSelection?.()?.toString().trim();
+              if (sel) return;
+
+              const width = readerHost.getBoundingClientRect().width || win.innerWidth || 1;
+              const frameEl = win.frameElement as HTMLElement | null;
+              const frameRect = frameEl?.getBoundingClientRect();
+              const hostRect = readerHost.getBoundingClientRect();
+              const x = frameRect ? ev.clientX + frameRect.left - hostRect.left : ev.clientX;
+              const ratio = x / Math.max(1, width);
+
+              if (ratio <= 0.3) {
+                void rendition?.prev?.();
+              } else if (ratio >= 0.7) {
+                void rendition?.next?.();
+              } else if (isFullscreen) {
+                fsHudVisible = !fsHudVisible;
+                syncHud();
+              }
+            });
           } catch {
             // ignore cross-document edge cases
           }
@@ -255,7 +433,7 @@ export const EpubViewerPlugin: FileViewerPlugin = {
               } catch {
                 // ignore resize errors during teardown
               }
-            }, 100);
+            }, 90);
           });
           resizeObserver.observe(readerHost);
         }
@@ -275,14 +453,14 @@ export const EpubViewerPlugin: FileViewerPlugin = {
             const pageLabel =
               pageNum && totalPages ? `Page ${pageNum} / ${totalPages}` : pct || 'Reading';
             saveReadingProgress(meta.path, cfi, pageLabel);
-            status.textContent = resumed ? `Resumed · ${pageLabel}` : pageLabel;
+            setStatusText(resumed ? `Resumed · ${pageLabel}` : pageLabel);
             resumed = false;
           }
         });
 
         if (saved?.cfi) {
           resumed = true;
-          status.textContent = `Resumed${saved.label ? ` · ${saved.label}` : ''}`;
+          setStatusText(`Resumed${saved.label ? ` · ${saved.label}` : ''}`);
           try {
             await withTimeout(rendition.display(saved.cfi), 15_000, 'Timed out rendering saved page.');
           } catch {
@@ -292,7 +470,7 @@ export const EpubViewerPlugin: FileViewerPlugin = {
         } else {
           await withTimeout(rendition.display(), 15_000, 'Timed out rendering first chapter.');
           if (!disposed && status.textContent === 'Rendering...') {
-            status.textContent = 'Ready';
+            setStatusText('Ready');
           }
         }
 
@@ -307,7 +485,8 @@ export const EpubViewerPlugin: FileViewerPlugin = {
         }
       } catch (err) {
         if (disposed) return;
-        status.textContent = `EPUB error: ${err instanceof Error ? err.message : String(err)}`;
+        loaderEl.remove();
+        setStatusText(`EPUB error: ${err instanceof Error ? err.message : String(err)}`);
       }
     })();
 
@@ -321,7 +500,11 @@ export const EpubViewerPlugin: FileViewerPlugin = {
       resizeObserver = null;
       themeObserver?.disconnect();
       themeObserver = null;
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      if (document.fullscreenElement === root) {
+        void document.exitFullscreen?.().catch(() => undefined);
+      }
       try {
         book?.destroy?.();
       } catch {

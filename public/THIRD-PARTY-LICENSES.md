@@ -36,6 +36,7 @@ A verbatim copy of the GNU General Public License v2.0 is shipped with this dist
 | `@arrow-js/core` | `1.0.6` | `MIT` |
 | `@awesome.me/webawesome` | `3.16.0` | `MIT` |
 | `@ffmpeg/ffmpeg` | `0.13.0` | `MIT` |
+| `@sqlite.org/sqlite-wasm` | `3.55.0-build1` | `Apache-2.0` |
 | `docx-preview` | `0.4.1` | `Apache-2.0` |
 | `dompurify` | `3.5.2` | `MPL-2.0 OR Apache-2.0` |
 | `epubjs` | `0.3.93` | `BSD-2-Clause` |

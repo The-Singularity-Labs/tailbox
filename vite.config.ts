@@ -9,7 +9,7 @@ const isolationHeaders = {
 export default defineConfig({
   base: process.env.VITE_BASE_PATH || '/',
   optimizeDeps: {
-    exclude: ['unkernel', '@ffmpeg/ffmpeg', '@ffmpeg/core'],
+    exclude: ['unkernel', '@ffmpeg/ffmpeg', '@ffmpeg/core', '@sqlite.org/sqlite-wasm'],
   },
   worker: {
     format: 'es',

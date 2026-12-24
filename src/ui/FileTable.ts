@@ -1,5 +1,7 @@
 import { html, type ArrowTemplate } from '@arrow-js/core';
 import {
+  buildFullSearchIndex,
+  cancelBuildSearchIndex,
   cancelLoadAllThumbnails,
   copyShareLink,
   createFolder,
@@ -7,20 +9,26 @@ import {
   filteredEntries,
   formatBytes,
   getEntryThumbUrl,
-   getTransport,
+  getTransport,
   hasEntryThumbFailed,
   isEntryThumbLoading,
+  isIndexSearchActive,
   loadAllFolderThumbnails,
   loadSingleThumbnail,
   navigateTo,
   navigateUp,
+  openDeepLink,
   openFileTab,
   renameEntry,
+  runGlobalSearch,
+  setActiveTagFilter,
   setViewMode,
+  shareNativeFile,
   state,
   uncachedThumbEntries,
   uploadFiles,
 } from '../state/store.ts';
+import type { SearchHit } from '../storage/search-index.ts';
 import {
   getEntryExt,
   isPreviewableThumbEntry,
@@ -185,7 +193,7 @@ function renderEntryRow(entry: TaildriveEntry, idx: number): ArrowTemplate {
               </button>`
             : ''}
           <button
-            class="tac-icon-btn"
+            class="${entry.isDirectory ? 'tac-icon-btn' : 'tac-icon-btn tac-hide-narrow'}"
             title="Copy share link"
             data-testid="${`btn-copy-link-${entry.name}`}"
             @click="${(e: Event) => {
@@ -195,6 +203,24 @@ function renderEntryRow(entry: TaildriveEntry, idx: number): ArrowTemplate {
           >
             ${svgEl('copy', 12)}
           </button>
+          ${!entry.isDirectory
+            ? html`<button
+                class="tac-icon-btn"
+                title="Share file via OS"
+                data-testid="${`btn-share-${entry.name}`}"
+                @click="${(e: Event) => {
+                  e.stopPropagation();
+                  void shareNativeFile({
+                    path: entry.path,
+                    name: entry.name,
+                    size: entry.size,
+                    mimeType: entry.contentType,
+                  });
+                }}"
+              >
+                ${svgEl('share', 12)}
+              </button>`
+            : ''}
           ${entry.isDirectory
             ? html`<button
                 class="tac-icon-btn"
@@ -436,6 +462,25 @@ export const FileTable = () => html`
         ${svgEl('refresh', 13)}
       </button>
 
+      <button
+        class="${() => `tac-btn tac-btn-xs ${state.indexing ? 'danger' : ''}`}"
+        data-testid="btn-build-index"
+        title="Crawl all Taildrive folders via PROPFIND into a local SQLite FTS5 index"
+        disabled="${() => !state.quad100Ok && state.mode !== 'mock'}"
+        @click="${() => {
+          if (state.indexing) cancelBuildSearchIndex();
+          else void buildFullSearchIndex('/');
+        }}"
+      >
+        ${svgEl('database', 13)}
+        <span>${() =>
+          state.indexing
+            ? 'Stop'
+            : state.indexFileCount > 0
+              ? `Index (${state.indexFileCount})`
+              : 'Index'}</span>
+      </button>
+
       <div style="flex:1;"></div>
 
       <button
@@ -481,6 +526,20 @@ export const FileTable = () => html`
         </button>
       </div>
 
+      <button
+        class="${() => `tac-btn tac-btn-xs ${state.globalSearchMode ? 'primary' : ''}`}"
+        data-testid="btn-toggle-global-search"
+        title="Search full SQLite FTS5 index across all folders (supports tag: and ext:)"
+        aria-pressed="${() => String(state.globalSearchMode)}"
+        @click="${() => {
+          state.globalSearchMode = !state.globalSearchMode;
+          void runGlobalSearch();
+        }}"
+      >
+        ${svgEl('search', 12)}
+        <span class="tac-hide-narrow">FTS</span>
+      </button>
+
       <div class="tac-filter-wrap">
         ${svgEl('search', 12, 'tac-filter-icon')}
         <input
@@ -488,15 +547,56 @@ export const FileTable = () => html`
           data-testid="input-filter"
           class="tac-input tac-filter-input"
           type="search"
-          placeholder="Search files..."
+          placeholder="${() => (state.globalSearchMode ? 'FTS search (tag:, ext:)...' : 'Search files...')}"
           value="${() => state.filterQuery}"
           @input="${(e: Event) => {
             state.filterQuery = (e.target as HTMLInputElement).value;
             state.focusedIndex = 0;
+            void runGlobalSearch();
           }}"
         />
       </div>
     </div>
+
+    <div
+      class="tac-tag-bar"
+      data-testid="tag-filter-bar"
+      style="${() => (state.allTags.length > 0 ? 'display:flex;' : 'display:none;')}"
+    >
+      ${() =>
+        state.allTags.map((t) =>
+          html`
+            <button
+              type="button"
+              class="${() => `tac-tag-chip ${state.activeTagFilter === t.tag ? 'active' : ''}`}"
+              data-testid="${`tag-chip-${t.tag}`}"
+              @click="${() => setActiveTagFilter(t.tag)}"
+            >
+              #${t.tag} <span class="tac-tag-count">${t.count}</span>
+            </button>
+          `.key(t.tag),
+        )}
+      ${() =>
+        state.activeTagFilter
+          ? [
+              html`
+                <button
+                  type="button"
+                  class="tac-tag-chip clear"
+                  data-testid="btn-clear-tag-filter"
+                  @click="${() => setActiveTagFilter('')}"
+                >
+                  Clear ×
+                </button>
+              `.key('__clear__'),
+            ]
+          : []}
+    </div>
+
+    ${() =>
+      state.indexing
+        ? html`<div class="tac-banner warn" data-testid="banner-indexing">${() => state.indexingProgress || 'Indexing Taildrive via PROPFIND...'}</div>`
+        : ''}
 
     ${() =>
       state.lastError
@@ -529,7 +629,7 @@ export const FileTable = () => html`
             <th class="tac-sortable tac-col-date" @click="${() => toggleSort('lastModified')}">
               Modified ${() => (state.sortField === 'lastModified' ? (state.sortDir === 'asc' ? '▲' : '▼') : '')}
             </th>
-            <th style="width:44px;"></th>
+            <th class="tac-col-actions"></th>
           </tr>
         </thead>
         <tbody>
@@ -541,6 +641,63 @@ export const FileTable = () => html`
                 html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(2)}</td></tr>`.key('__loading_3__'),
                 html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(3)}</td></tr>`.key('__loading_4__'),
               ];
+            }
+            if (isIndexSearchActive()) {
+              const hits = state.searchResults;
+              if (hits.length === 0) {
+                return [
+                  html`
+                    <tr>
+                      <td colspan="4" class="tac-empty-table">
+                        No SQLite FTS matches found.
+                      </td>
+                    </tr>
+                  `.key('__fts_empty__'),
+                ];
+              }
+              return hits.map((hit: SearchHit, idx: number) =>
+                html`
+                  <tr
+                    class="${() => `tac-file-row ${state.selectedPath === hit.path ? 'selected' : ''}`}"
+                    data-path="${hit.path}"
+                    data-testid="${`fts-row-${hit.name}`}"
+                    @click="${() => {
+                      state.focusedIndex = idx;
+                      state.selectedPath = hit.path;
+                      if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
+                        void openDeepLink(hit.path);
+                      } else {
+                        state.activeTabPath = '';
+                      }
+                    }}"
+                    @dblclick="${() => void openDeepLink(hit.path)}"
+                  >
+                    <td class="tac-cell-name">
+                      ${svgEl(iconForEntry(hit.name, hit.isDir, 4), 16, hit.isDir ? 'tac-dir-icon' : 'tac-file-icon')}
+                      <div class="tac-fts-name-col">
+                        <span class="tac-truncate">${hit.name}</span>
+                        <span class="tac-fts-sub tac-mono tac-truncate">
+                          ${hit.parent}${hit.tags.length ? ` · ${hit.tags.map((tg) => `#${tg}`).join(' ')}` : ''}
+                        </span>
+                      </div>
+                    </td>
+                    <td class="tac-mono tac-cell-size">${hit.isDir ? '--' : formatBytes(hit.size)}</td>
+                    <td class="tac-mono tac-cell-date">${hit.lastModified ? hit.lastModified.replace(/ GMT$/, '') : '--'}</td>
+                    <td class="tac-cell-actions">
+                      <button
+                        class="tac-icon-btn"
+                        title="Open"
+                        @click="${(e: Event) => {
+                          e.stopPropagation();
+                          void openDeepLink(hit.path);
+                        }}"
+                      >
+                        ${svgEl('chevronRight', 13)}
+                      </button>
+                    </td>
+                  </tr>
+                `.key(`fts:${hit.path}`),
+              );
             }
             const rows = filteredEntries();
             if (rows.length === 0) {

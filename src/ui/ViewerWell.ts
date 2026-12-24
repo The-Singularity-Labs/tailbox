@@ -1,13 +1,17 @@
 import { html } from '@arrow-js/core';
 import {
+  addTagToPath,
   closeTab,
   copyDirectLink,
   copyShareLink,
   createFileBridge,
   formatBytes,
+  getCachedTagsForPath,
   getTransport,
   navigateTo,
   openFileTab,
+  removeTagFromPath,
+  shareNativeFile,
   state,
   switchTabPlugin,
 } from '../state/store.ts';
@@ -104,7 +108,26 @@ export const ViewerWell = () => html`
           </select>
           <button
             class="tac-icon-btn"
-            title="Copy share link"
+            title="Share file via OS share sheet"
+            data-testid="btn-viewer-share-file"
+            disabled="${() => state.sharingPath === state.activeTabPath && Boolean(state.activeTabPath)}"
+            @click="${() => {
+              const tab = state.openTabs.find((t) => t.path === state.activeTabPath);
+              if (tab) {
+                void shareNativeFile({
+                  path: tab.meta.path,
+                  name: tab.meta.name,
+                  size: tab.meta.size,
+                  mimeType: tab.meta.mimeType,
+                });
+              }
+            }}"
+          >
+            ${svgEl('share', 14)}
+          </button>
+          <button
+            class="tac-icon-btn"
+            title="Copy Tailbox share link"
             data-testid="btn-copy-file-link"
             @click="${() => {
               if (state.activeTabPath) void copyShareLink(state.activeTabPath);
@@ -267,6 +290,28 @@ export const ViewerWell = () => html`
                     ? ''
                     : html`
                         <button
+                          class="tac-btn tac-btn-xs primary"
+                          data-testid="btn-side-share-file"
+                          disabled="${() => state.sharingPath === entry.path}"
+                          @click="${() =>
+                            void shareNativeFile({
+                              path: entry.path,
+                              name: entry.name,
+                              size: entry.size,
+                              mimeType: entry.contentType,
+                            })}"
+                        >
+                          ${svgEl('share', 13)}
+                          <span>
+                            ${() =>
+                              state.sharingPath === entry.path
+                                ? 'Preparing...'
+                                : state.readyShareFilePath === entry.path
+                                  ? 'Tap to Share'
+                                  : 'Share File'}
+                          </span>
+                        </button>
+                        <button
                           class="tac-btn tac-btn-xs"
                           @click="${() => {
                             const tr = getTransport();
@@ -277,6 +322,46 @@ export const ViewerWell = () => html`
                           <span>Download</span>
                         </button>
                       `}
+                </div>
+                <div class="tac-tags-editor" data-testid="side-tags">
+                  <div class="tac-micro-label">${svgEl('tag', 11)} Tags</div>
+                  <div class="tac-tags-list">
+                    ${() => {
+                      const tags = getCachedTagsForPath(entry.path);
+                      return tags.length === 0
+                        ? [html`<span class="tac-tag-empty">No tags yet.</span>`.key('__no_tag__')]
+                        : tags.map((tg) =>
+                            html`
+                              <button
+                                type="button"
+                                class="tac-tag-chip active"
+                                title="Remove tag"
+                                @click="${() => void removeTagFromPath(entry.path, tg)}"
+                              >
+                                #${tg} ×
+                              </button>
+                            `.key(tg),
+                          );
+                    }}
+                  </div>
+                  <form
+                    class="tac-tag-form"
+                    @submit="${(e: Event) => {
+                      e.preventDefault();
+                      void addTagToPath(entry.path, state.tagInputValue, entry);
+                    }}"
+                  >
+                    <input
+                      type="text"
+                      class="tac-input tac-tag-input"
+                      placeholder="Add tag..."
+                      value="${() => state.tagInputValue}"
+                      @input="${(e: Event) => {
+                        state.tagInputValue = (e.target as HTMLInputElement).value;
+                      }}"
+                    />
+                    <button type="submit" class="tac-btn tac-btn-xs">Add</button>
+                  </form>
                 </div>
               </div>
             `.key(entry.path),
