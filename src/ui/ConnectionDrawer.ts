@@ -20,7 +20,7 @@ import {
   wipeAndLogout,
 } from '../state/store.ts';
 import { svgEl } from './icons.ts';
-import { wipeoutSpinnerSvgTemplate } from './WipeoutSvg.ts';
+import { spinnerSvgTemplate } from './MotionGraphics.ts';
 
 function step1Done(): boolean {
   return state.outerState === 'running';
@@ -422,12 +422,12 @@ export const ConnectionDrawer = () => html`
                   : 'Sign in with Tailscale'}
             </button>
             <div
-              class="wo-loader-wrap"
+              class="fx-loader-wrap"
               style="${() => (state.booting && !state.outerAuthUrl ? 'display:flex;' : 'display:none;')}"
             >
-              <div class="wo-loader" role="status" aria-live="polite">
-                ${wipeoutSpinnerSvgTemplate()}
-                <div class="wo-loader-label" data-testid="boot-stage-label">
+              <div class="fx-loader" role="status" aria-live="polite">
+                ${spinnerSvgTemplate()}
+                <div class="fx-loader-label" data-testid="boot-stage-label">
                   ${() =>
                     state.outerState === 'needs-machine-auth'
                       ? 'APPROVAL NEEDED'
@@ -435,7 +435,7 @@ export const ConnectionDrawer = () => html`
                         ? 'CONNECTING RELAY'
                         : 'SIGNING IN'}
                 </div>
-                <div class="wo-loader-sub" data-testid="boot-stage-detail">
+                <div class="fx-loader-sub" data-testid="boot-stage-detail">
                   ${() => state.bootDetail || 'CONNECTING TO TAILSCALE'}
                 </div>
               </div>
@@ -538,20 +538,20 @@ export const ConnectionDrawer = () => html`
               <div class="tac-callout-url tac-mono">${() => state.innerAuthUrl}</div>
             </div>
             <div
-              class="wo-loader-wrap"
+              class="fx-loader-wrap"
               style="${() => (!state.innerAuthUrl ? 'display:flex;' : 'display:none;')}"
             >
-              <div class="wo-loader" role="status" aria-live="polite">
-                ${wipeoutSpinnerSvgTemplate()}
-                <div class="wo-loader-label" data-testid="guest-stage-label">
+              <div class="fx-loader" role="status" aria-live="polite">
+                ${spinnerSvgTemplate()}
+                <div class="fx-loader-label" data-testid="guest-stage-label">
                   ${() => (state.bootStage.startsWith('guest-') ? 'BOOTING GUEST' : 'UNLOCKING FILES')}
                 </div>
-                <div class="wo-loader-sub" data-testid="guest-stage-detail">
+                <div class="fx-loader-sub" data-testid="guest-stage-detail">
                   ${() => state.bootDetail || `Preparing secure folder access (${state.innerState})...`}
                 </div>
-                <div class="wo-loader-progress-track">
+                <div class="fx-loader-progress-track">
                   <div
-                    class="${() => `wo-loader-progress-fill ${state.bootPercent === null ? 'indeterminate' : ''}`}"
+                    class="${() => `fx-loader-progress-fill ${state.bootPercent === null ? 'indeterminate' : ''}`}"
                     style="${() => (state.bootPercent !== null ? `width:${state.bootPercent}%;` : 'width:38%;')}"
                   ></div>
                 </div>

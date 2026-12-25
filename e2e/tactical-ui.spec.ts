@@ -315,7 +315,7 @@ test('Home button, browser Back history, ?open= deep link, and native Share File
   await expect(page.getByTestId('entry-table')).toContainText('notes.md');
 });
 
-test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero phantom scroll, and unified search index/tags', async ({ page }) => {
+test('EPUB fullscreen + tap-to-navigate, viewer Share File button, narrow-mobile zero scroll, and unified search index/tags', async ({ page }) => {
   const errors: string[] = [];
   const externalRequests: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -326,7 +326,7 @@ test('EPUB fullscreen + tap-to-navigate, viewer Share File button, Razr zero pha
     }
   });
 
-  // 1. Razr-like viewport (412x915): single-item root folder has zero outer scroll & zero horizontal table scroll
+  // 1. Narrow mobile viewport (412x915): single-item root folder has zero outer scroll & zero horizontal table scroll
   await page.setViewportSize({ width: 412, height: 915 });
   await page.goto('/?mock=1');
   await expect(page.getByTestId('entry-table')).toContainText('taildrive.test');

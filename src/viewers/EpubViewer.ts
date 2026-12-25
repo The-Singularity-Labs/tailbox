@@ -1,6 +1,6 @@
 import { loadReadingProgress, saveReadingProgress } from '../storage/vault.ts';
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
-import { createWipeoutProgressLoader } from '../ui/WipeoutSvg.ts';
+import { createProgressLoader } from '../ui/MotionGraphics.ts';
 import { fetchWithProgress, formatCompactProgress, type DownloadProgress } from './progress.ts';
 
 function formatMb(bytes: number): string {
@@ -120,7 +120,7 @@ export const EpubViewerPlugin: FileViewerPlugin = {
     const readerWrap = document.createElement('div');
     readerWrap.className = 'tac-epub-wrap';
 
-    const loader = createWipeoutProgressLoader('LOADING EBOOK', meta.name);
+    const loader = createProgressLoader('LOADING EBOOK', meta.name);
     const loaderEl = loader.el;
     const readerHost = document.createElement('div');
     readerHost.className = 'tac-epub-host';

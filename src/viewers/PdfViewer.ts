@@ -1,5 +1,5 @@
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
-import { createWipeoutProgressLoader } from '../ui/WipeoutSvg.ts';
+import { createProgressLoader } from '../ui/MotionGraphics.ts';
 import { formatCompactProgress } from './progress.ts';
 
 const MAX_PDF_BYTES = 80 * 1024 * 1024;
@@ -70,7 +70,7 @@ export const PdfViewerPlugin: FileViewerPlugin = {
     bar.append(label, zoomOutBtn, zoomResetBtn, zoomInBtn, dlLink);
 
     const abort = new AbortController();
-    const loader = createWipeoutProgressLoader('LOADING PDF', meta.name);
+    const loader = createProgressLoader('LOADING PDF', meta.name);
     const scroller = document.createElement('div');
     scroller.className = 'tac-pdf-scroll';
     scroller.append(loader.el);

@@ -40,7 +40,7 @@ import {
 import { pathDepth } from '../transport/webdav.ts';
 import type { TaildriveEntry } from '../transport/types.ts';
 import { iconForEntry, svgEl } from './icons.ts';
-import { wipeoutScanCardTemplate, wipeoutScanRowTemplate, wipeoutScanStripTemplate } from './WipeoutSvg.ts';
+import { scanCardTemplate, scanRowTemplate, scanStripTemplate } from './MotionGraphics.ts';
 
 function breadcrumbSegments(): Array<{ label: string; path: string }> {
   const segs = state.currentPath.split('/').filter(Boolean);
@@ -422,7 +422,7 @@ export const FileTable = () => html`
     </div>
 
     <div style="${() => (state.loadingDir ? 'display:block;' : 'display:none;')}">
-      ${wipeoutScanStripTemplate()}
+      ${scanStripTemplate()}
     </div>
 
     <div class="tac-toolbar">
@@ -744,10 +744,10 @@ export const FileTable = () => html`
           ${() => {
             if (state.loadingDir) {
               return [
-                html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(0)}</td></tr>`.key('__loading_1__'),
-                html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(1)}</td></tr>`.key('__loading_2__'),
-                html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(2)}</td></tr>`.key('__loading_3__'),
-                html`<tr><td colspan="4" class="wo-scan-cell">${wipeoutScanRowTemplate(3)}</td></tr>`.key('__loading_4__'),
+                html`<tr><td colspan="4" class="fx-scan-cell">${scanRowTemplate(0)}</td></tr>`.key('__loading_1__'),
+                html`<tr><td colspan="4" class="fx-scan-cell">${scanRowTemplate(1)}</td></tr>`.key('__loading_2__'),
+                html`<tr><td colspan="4" class="fx-scan-cell">${scanRowTemplate(2)}</td></tr>`.key('__loading_3__'),
+                html`<tr><td colspan="4" class="fx-scan-cell">${scanRowTemplate(3)}</td></tr>`.key('__loading_4__'),
               ];
             }
             if (isSearchActive()) {
@@ -906,10 +906,10 @@ export const FileTable = () => html`
           if (state.viewMode !== 'grid') return [];
           if (state.loadingDir) {
             return [
-              html`<div class="tac-grid-card">${wipeoutScanCardTemplate(0)}</div>`.key('__gload_1__'),
-              html`<div class="tac-grid-card">${wipeoutScanCardTemplate(1)}</div>`.key('__gload_2__'),
-              html`<div class="tac-grid-card">${wipeoutScanCardTemplate(2)}</div>`.key('__gload_3__'),
-              html`<div class="tac-grid-card">${wipeoutScanCardTemplate(3)}</div>`.key('__gload_4__'),
+              html`<div class="tac-grid-card">${scanCardTemplate(0)}</div>`.key('__gload_1__'),
+              html`<div class="tac-grid-card">${scanCardTemplate(1)}</div>`.key('__gload_2__'),
+              html`<div class="tac-grid-card">${scanCardTemplate(2)}</div>`.key('__gload_3__'),
+              html`<div class="tac-grid-card">${scanCardTemplate(3)}</div>`.key('__gload_4__'),
             ];
           }
           if (isSearchActive()) {

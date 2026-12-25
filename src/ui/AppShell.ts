@@ -7,12 +7,12 @@ import { ViewerWell } from './ViewerWell.ts';
 import { ConnectionDrawer } from './ConnectionDrawer.ts';
 import { InspectorDrawer } from './InspectorDrawer.ts';
 import { IndexPromptModal } from './IndexPromptModal.ts';
-import { WipeoutBackdrop } from './WipeoutSvg.ts';
+import { AmbientBackdrop } from './MotionGraphics.ts';
 import { svgEl } from './icons.ts';
 
 export const AppShell = () => html`
   <div class="tac-console">
-    ${WipeoutBackdrop()}
+    ${AmbientBackdrop()}
     <div class="sr-only" aria-live="polite" data-testid="aria-live">${() => state.announcement}</div>
 
     ${TelemetryBar()}

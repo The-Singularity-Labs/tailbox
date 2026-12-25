@@ -1,5 +1,5 @@
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
-import { createWipeoutProgressLoader } from '../ui/WipeoutSvg.ts';
+import { createProgressLoader } from '../ui/MotionGraphics.ts';
 import { formatCompactProgress } from './progress.ts';
 
 const MAX_HTML_BYTES = 60 * 1024 * 1024;
@@ -61,7 +61,7 @@ export const HtmlViewerPlugin: FileViewerPlugin = {
     exitFsBtn.style.display = 'none';
 
     const abort = new AbortController();
-    const loader = createWipeoutProgressLoader('LOADING HTML', meta.name);
+    const loader = createProgressLoader('LOADING HTML', meta.name);
     const stage = document.createElement('div');
     stage.style.flex = '1';
     stage.style.minHeight = '0';

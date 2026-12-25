@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify';
 import type { FileMetadataDTO, FileViewerPlugin } from './types.ts';
-import { createWipeoutProgressLoader } from '../ui/WipeoutSvg.ts';
+import { createProgressLoader } from '../ui/MotionGraphics.ts';
 import { formatCompactProgress, type DownloadProgress } from './progress.ts';
 
 const DOCX_EXTS = new Set(['docx']);
@@ -44,7 +44,7 @@ export const DocxViewerPlugin: FileViewerPlugin = {
 
     const wrap = document.createElement('div');
     wrap.className = 'tac-office-wrap';
-    const loader = createWipeoutProgressLoader('LOADING DOCUMENT', meta.name);
+    const loader = createProgressLoader('LOADING DOCUMENT', meta.name);
     const host = document.createElement('div');
     host.className = 'tac-docx-host';
     host.setAttribute('data-testid', 'docx-host');
@@ -142,7 +142,7 @@ export const SpreadsheetViewerPlugin: FileViewerPlugin = {
     const wrap = document.createElement('div');
     wrap.className = 'tac-office-wrap tac-sheet-wrap';
     wrap.setAttribute('data-testid', 'sheet-host');
-    const loader = createWipeoutProgressLoader('LOADING SPREADSHEET', meta.name);
+    const loader = createProgressLoader('LOADING SPREADSHEET', meta.name);
     wrap.append(loader.el);
 
     root.append(bar, wrap);
@@ -239,7 +239,7 @@ export const PptxViewerPlugin: FileViewerPlugin = {
 
     const wrap = document.createElement('div');
     wrap.className = 'tac-office-wrap tac-pptx-wrap';
-    const loader = createWipeoutProgressLoader('LOADING PRESENTATION', meta.name);
+    const loader = createProgressLoader('LOADING PRESENTATION', meta.name);
     const host = document.createElement('div');
     host.className = 'tac-pptx-host';
     host.setAttribute('data-testid', 'pptx-host');
