@@ -31,7 +31,7 @@ npm run build        # Production build to dist/
 
 ### Rebuild the Guest Rootfs Image
 
-Requires Docker / OrbStack (`aarch64` Alpine `3.21` + `tailscaled` + `taildrive-vsockd`):
+Requires Docker / OrbStack (`aarch64` Alpine `3.21` + `tailscaled` + `taildrive-vsockd`). `tailscaled` `1.82.5` is pinned as the tested baseline and can be overridden with `TAILSCALE_VERSION=<version> ./guest/build-rootfs.sh`:
 
 ```bash
 ./guest/build-rootfs.sh

@@ -54,6 +54,9 @@ async function main() {
       });
       const page = await context.newPage();
       trackRequests(page);
+      await page.addInitScript(() => {
+        localStorage.setItem('tailbox_index_prompt_seen_v1', '1');
+      });
 
       await page.goto(`${BASE_URL}/?mock=1`, { waitUntil: 'networkidle' });
       const tree = page.getByTestId('share-tree');
@@ -90,6 +93,9 @@ async function main() {
       });
       const page = await context.newPage();
       trackRequests(page);
+      await page.addInitScript(() => {
+        localStorage.setItem('tailbox_index_prompt_seen_v1', '1');
+      });
 
       await page.goto(`${BASE_URL}/?mock=1`, { waitUntil: 'networkidle' });
       await page.getByTestId('mobile-tab-shares').click();
@@ -103,6 +109,8 @@ async function main() {
       await page.screenshot({ path: path.join(OUT_DIR, 'mobile-files.png') });
 
       await page.getByTestId('row-notes.md').click();
+      await page.getByTestId('btn-side-open').waitFor({ state: 'visible' });
+      await page.getByTestId('btn-side-open').click();
       await page.getByTestId('viewer-body').waitFor({ state: 'visible' });
       await page.waitForTimeout(250);
 

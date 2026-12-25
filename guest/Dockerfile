@@ -7,6 +7,9 @@ COPY vsockd/*.go ./
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o /out/taildrive-vsockd .
 
 FROM --platform=linux/arm64 alpine:3.21 AS rootfs-stage
+# Pinned as the tested baseline against unkernel's Wasm Linux kernel,
+# fwmark 0x52 policy routing, and Taildrive Quad100 PeerAPI.
+# Override at build time with: TAILSCALE_VERSION=<version> ./guest/build-rootfs.sh
 ARG TAILSCALE_VERSION=1.82.5
 
 RUN apk add --no-cache \

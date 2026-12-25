@@ -2,8 +2,8 @@
 
 const BASE_PATH = new URL('./', self.location.href).pathname;
 const STREAM_PREFIX = `${BASE_PATH}__taildrive`;
-const PWA_CACHE = 'tailbox-pwa-v2';
-const ASSETS_CACHE = 'tailbox-assets-v4';
+const PWA_CACHE = 'tailbox-pwa-v3';
+const ASSETS_CACHE = 'tailbox-assets-v5';
 const PWA_ASSETS = [
   `${BASE_PATH}manifest.webmanifest?v=2`,
   `${BASE_PATH}icons/tailbox.svg?v=2`,
@@ -66,7 +66,7 @@ function addIsolationHeaders(response) {
   }
   const headers = new Headers(response.headers);
   headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-  headers.set('Cross-Origin-Embedder-Policy', 'credentialless');
+  headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
   headers.set('Cross-Origin-Resource-Policy', 'same-origin');
   return new Response(response.body, {
     status: response.status,

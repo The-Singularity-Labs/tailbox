@@ -19,11 +19,11 @@ Tailbox communicates with GPL-licensed runtime binaries strictly across **separa
 
 ## Shipped GPL-2.0 Components & Corresponding Source
 
-A verbatim copy of the GNU General Public License v2.0 is shipped with this distribution at [`licenses/GPL-2.0.txt`](licenses/GPL-2.0.txt).
+A verbatim copy of the GNU General Public License v2.0 is shipped with this distribution at [`public/licenses/GPL-2.0.txt`](public/licenses/GPL-2.0.txt).
 
 | Component | Version | License | Upstream Source & Build Recipe |
 |---|---|---|---|
-| `unkernel` (Linux Wasm kernel) | `0.3.0-261211-8c60aa6` | `MIT AND GPL-2.0-only` | JS wrapper: MIT. Wasm Linux kernel: GPL-2.0-only. Upstream: `https://github.com/nickoala/unkernel` / npm `unkernel` |
+| `unkernel` (Linux Wasm kernel) | `0.3.0-261211-8c60aa6` | `MIT AND GPL-2.0-only` | JS wrapper: MIT. Wasm Linux kernel: GPL-2.0-only. Upstream: `https://github.com/pithings/unkernel` (`https://unkernel.dev`) / npm `unkernel` |
 | `@ffmpeg/core` | `0.13.0` | `GPL-2.0-or-later` | FFmpeg + `libx264` Wasm build. Upstream: `https://github.com/ffmpegwasm/ffmpeg.wasm` |
 | Alpine Linux `3.21` `aarch64` rootfs (`taildrive-rootfs.erofs`) | `3.21` | Mixed (`GPL-2.0-only`, `GPL-2.0-or-later`, `MIT`, `BSD-3-Clause`) | Built deterministically by [`guest/Dockerfile`](guest/Dockerfile) from Alpine `3.21` (`busybox`, `iproute2`, `iptables`, `util-linux`, `musl`, `ca-certificates`) and official Tailscale `1.82.5` `arm64` static binaries (`BSD-3-Clause`, `https://github.com/tailscale/tailscale`). Alpine APK source packages: `https://git.alpinelinux.org/aports/` |
 

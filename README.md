@@ -134,7 +134,7 @@ When `Remember this device` is enabled (the default), both identities are persis
 ```
 
 ### Isn't downloading a Linux kernel + rootfs (~68 MB) huge?
-Only on the very first visit (`unkernel.wasm` ~13 MB + `taildrive-rootfs.erofs` ~55 MB). The Service Worker caches them permanently (`cache-first`, busted automatically by SHA-256 hash on updates), so subsequent visits boot straight from disk cache.
+Demo mode (`?mock=1`) and Steps 1–2 (Tailscale sign-in and Exit Node selection) download **0 MB** of guest images because the Linux Wasm VM only boots after outer sign-in succeeds and an online Exit Node is selected. On the first live connection, `unkernel.wasm` (~13 MB uncompressed, **~5 MB gzipped** over the wire) is cached permanently by the Service Worker (`cache-first`, busted automatically by content hash on updates), and `taildrive-rootfs.erofs` (~55 MB) is fetched lazily on demand via HTTP `206` Range requests so only accessed blocks are transferred.
 
 ### Who can use Tailbox under the Hippocratic License 3.0 + GPL-2.0?
 Nearly everyone—homelabbers, families, hobbyists, researchers, and normal businesses. Because Tailbox is a static client-side SPA for browsing your own Taildrive files, everyday personal and commercial use is completely fine. The **Hippocratic License 3.0** (`eco-mil-my-sup-sv-tal`) on Tailbox's first-party code only prohibits harmful uses such as military/weapons systems, fossil-fuel extraction, mass surveillance, or human-rights violations. Third-party runtime binaries (`unkernel.wasm`, `@ffmpeg/core`, Alpine rootfs) remain strictly under their own upstream licenses (including `GPL-2.0`) with zero extra restrictions. See [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) for full notices.

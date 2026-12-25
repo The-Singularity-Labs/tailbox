@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+dist
+coverage
+playwright-report
+test-results
+test-harness
+e2e
+docs
+public/images/*.erofs
+public/images/*.img
+public/images/*.ext4
+public/images/*.gz
+public/images/*.tar
+*.log
+.DS_Store
